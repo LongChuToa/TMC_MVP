@@ -1,0 +1,1477 @@
+openapi: 3.0.3
+info:
+  title: M1 User & QR Management API
+  version: 1.0.0
+  description: |
+    REST API for the M1 User & QR Management service.
+
+    The service is implemented as a Go Modular Monolith over PostgreSQL.
+    The Employee PWA and Admin Web application consume the same public API.
+
+    Public endpoints use `/api/v1`. Internal module and Edge interfaces use
+    `/internal/v1` and are intended to be reachable only through mTLS-protected
+    internal networking.
+
+    **Important implementation notes**
+    - Access tokens are JWTs with a 15-minute lifetime.
+    - Refresh tokens are delivered only through an HttpOnly, Secure cookie
+      and have a 7-day lifetime with rotation.
+    - Dynamic QR payloads are generated locally by the Employee PWA and are
+      signed with Ed25519. The QR validity period is 30 seconds.
+    - The exact canonical byte representation signed by the PWA and verified
+      by the Validator must be specified consistently by those components.
+    - Fields containing PII are omitted unless the caller has
+      `employee:read_pii`.
+  contact:
+    name: M1 API
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://{host}
+    description: Deployment host
+    variables:
+      host:
+        default: example.com
+        description: Replace with the deployed API host.
+
+tags:
+  - name: Authentication
+    description: Login, refresh and logout session operations.
+  - name: Employees
+    description: Employee lifecycle and employee directory operations.
+  - name: Employee Audit
+    description: Employee audit history.
+  - name: Self-service Devices
+    description: Device enrollment for the authenticated employee.
+  - name: Self-service QR Credentials
+    description: Active QR credential metadata and key rotation.
+  - name: Emergency Tokens
+    description: One-time emergency token issuance.
+  - name: Administration - Devices
+    description: Administrative device revocation.
+  - name: Administration - QR Credentials
+    description: Administrative QR credential revocation.
+  - name: Administration - Roles
+    description: Account role grant and revocation.
+  - name: Administration - Accounts
+    description: Account unlock operations.
+  - name: Internal - Employees
+    description: Internal employee lookup and access status.
+  - name: Internal - Edge
+    description: Edge snapshot, event feed and emergency-token usage interfaces.
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate with username and password
+      description: |
+        Public endpoint. On success, returns a 15-minute access token and sets
+        a 7-day refresh token in an HttpOnly, Secure cookie. The refresh token
+        is not included in the JSON response. The account is locked for
+        15 minutes after 5 failed login attempts.
+      operationId: login
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful; refresh token is set as a cookie.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshTokenCookie'
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '423':
+          description: Account is locked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: ACCOUNT_LOCKED
+                  message: Account is temporarily locked.
+                  request_id: req-123
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Rotate refresh token and issue a new access token
+      description: |
+        Public endpoint. Reads the refresh token from the HttpOnly cookie,
+        revokes the presented token, and issues a replacement refresh token
+        together with a new access token. Reuse of a rotated token is treated
+        as token theft/reuse and causes the associated token family to be
+        revoked. The request must validate Origin and apply CSRF protection.
+      operationId: refreshSession
+      security:
+        - RefreshTokenCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: Tokens rotated successfully.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshTokenCookie'
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Missing, invalid, expired or revoked refresh token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin or CSRF validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke the refresh-token session
+      description: |
+        Public endpoint. Revokes the refresh-token session and clears the
+        refresh-token cookie. An already-issued access token remains valid
+        until its 15-minute expiry; ordinary logout does not require a JWT
+        blacklist in the MVP. The request must validate Origin and apply
+        CSRF protection.
+      operationId: logout
+      security:
+        - RefreshTokenCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          description: Session revoked and refresh-token cookie cleared.
+          headers:
+            Set-Cookie:
+              description: Clears the refresh_token cookie.
+              schema:
+                type: string
+                example: refresh_token=; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          description: Origin or CSRF validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/employees:
+    post:
+      tags: [Employees]
+      summary: Create an employee
+      description: |
+        Creates the employee, associated account and `EMPLOYEE` role in one
+        transaction. The detailed employee creation fields are not specified
+        in the API draft and must be aligned with the implementation.
+      operationId: createEmployee
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCreateRequest'
+      responses:
+        '201':
+          description: Employee created.
+          headers:
+            Location:
+              description: URI of the created employee resource.
+              schema:
+                type: string
+                format: uri-reference
+                example: /api/v1/employees/e0000000-0000-4000-8000-000000000009
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Employee code, work email or national ID already exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: DUPLICATE_EMPLOYEE
+                  message: Employee already exists.
+                  request_id: req-123
+
+    get:
+      tags: [Employees]
+      summary: Search employees
+      description: |
+        Returns a scoped employee list using keyset pagination. PII fields
+        are omitted unless the caller has `employee:read_pii`.
+      operationId: listEmployees
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: factory
+          in: query
+          required: false
+          description: Factory code filter.
+          schema:
+            type: string
+          example: BD
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/EmployeeStatus'
+        - name: q
+          in: query
+          required: false
+          description: Search term.
+          schema:
+            type: string
+          example: cuong
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque keyset pagination cursor.
+          schema:
+            type: string
+          example: TMC-BD-0400
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Employee page.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeePage'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/v1/employees/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EmployeeId'
+    get:
+      tags: [Employees]
+      summary: Get an employee
+      description: |
+        Returns employee details. Fields such as phone_number, work_email
+        and national_id are omitted unless the caller has
+        `employee:read_pii`. The response includes an ETag containing the
+        resource version.
+      operationId: getEmployee
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Employee found.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+    patch:
+      tags: [Employees]
+      summary: Update an employee profile
+      description: |
+        Updates employee profile fields. `If-Match` is required. A stale
+        version returns 409 VERSION_CONFLICT. The detailed mutable fields
+        are not enumerated in the API draft.
+      operationId: updateEmployee
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeUpdateRequest'
+      responses:
+        '200':
+          description: Employee updated.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/VersionConflict'
+
+  /api/v1/employees/{id}/status:
+    post:
+      tags: [Employees]
+      summary: Change employee status
+      description: |
+        Changes employee status and applies the cascades defined in
+        DATABASE_DESIGN section 6.2. Requires `If-Match`. The response
+        includes counts of revoked QR credentials and emergency tokens.
+      operationId: changeEmployeeStatus
+      parameters:
+        - $ref: '#/components/parameters/EmployeeId'
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeEmployeeStatusRequest'
+      responses:
+        '200':
+          description: Employee status changed.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeEmployeeStatusResponse'
+              example:
+                employee_id: e0000000-0000-4000-8000-000000000009
+                status: SUSPENDED
+                revoked:
+                  qr_credentials: 1
+                  emergency_tokens: 1
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/VersionConflict'
+
+  /api/v1/employees/{id}/audit:
+    get:
+      tags: [Employee Audit]
+      summary: Get employee audit history
+      operationId: getEmployeeAudit
+      parameters:
+        - $ref: '#/components/parameters/EmployeeId'
+        - $ref: '#/components/parameters/RequestId'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Audit history page. Audit entry fields should be aligned with the audit schema.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/me/devices:
+    post:
+      tags: [Self-service Devices]
+      summary: Register or replace the current employee device
+      description: |
+        The PWA creates an Ed25519 key pair using Web Crypto and stores the
+        non-exportable private CryptoKey in IndexedDB. The public key is sent
+        to the API. Registration replaces the previous phone. `fingerprint_hash`
+        is optional auxiliary metadata and is not proof of device identity.
+        The PWA key is not claimed to be hardware-backed.
+      operationId: registerMyDevice
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterDeviceRequest'
+            example:
+              fingerprint_hash: 8Gqgr...base64-of-32-bytes
+              platform: WEB_PWA
+              model: Chrome on Android
+              app_version: 1.4.0
+              public_key: mwbA3psGwN6b...base64-of-32-bytes
+      responses:
+        '201':
+          description: Device registered and QR credential created.
+          headers:
+            Location:
+              description: URI of the created device resource, if exposed by the implementation.
+              schema:
+                type: string
+                format: uri-reference
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterDeviceResponse'
+              example:
+                device_id: d0000000-0000-4000-8000-000000000006
+                key_id: k-BD0412-01
+                algorithm: ED25519
+                token_ttl_seconds: 30
+                not_after: '2027-03-17T00:00:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          description: Caller is not eligible for self-service registration or employee is not active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: EMPLOYEE_NOT_ACTIVE
+                  message: Employee is not active.
+                  request_id: req-123
+        '409':
+          description: Device is already bound to another employee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: DEVICE_ALREADY_BOUND
+                  message: This phone is registered to another employee. Contact HR.
+                  request_id: req-123
+
+  /api/v1/me/qr-credential:
+    get:
+      tags: [Self-service QR Credentials]
+      summary: Get active QR credential metadata
+      description: |
+        Returns metadata for the authenticated employee's active signing key.
+        This endpoint does not return the private key or generate the Dynamic QR.
+      operationId: getMyQrCredential
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Active QR credential metadata.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrCredentialMetadata'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/me/qr-credential/rotate:
+    post:
+      tags: [Self-service QR Credentials]
+      summary: Rotate the current employee QR signing key
+      description: |
+        Registers a replacement Ed25519 public key and returns its new key_id.
+        The private key is generated and retained by the PWA.
+      operationId: rotateMyQrCredential
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RotateQrCredentialRequest'
+      responses:
+        '200':
+          description: QR credential rotated.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RotateQrCredentialResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/me/emergency-tokens:
+    post:
+      tags: [Emergency Tokens]
+      summary: Issue emergency tokens
+      description: |
+        Issues at most 5 emergency tokens. Raw token values are returned once;
+        only token hashes are stored by the service. Store the returned raw
+        values securely because they cannot be retrieved later.
+      operationId: issueEmergencyTokens
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueEmergencyTokensRequest'
+            example:
+              count: 3
+      responses:
+        '201':
+          description: Emergency tokens issued. Raw tokens are returned once.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueEmergencyTokensResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          description: Emergency token issuance limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: TOO_MANY_TOKENS
+                  message: The maximum number of emergency tokens has been reached.
+                  request_id: req-123
+
+  /api/v1/devices/{id}:
+    delete:
+      tags: [Administration - Devices]
+      summary: Revoke a device
+      description: |
+        Marks the device as REVOKED; it is not hard-deleted. Revocation
+        cascades to its associated QR credential and tokens.
+      operationId: revokeDevice
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Device revoked.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/qr-credentials/{id}/revoke:
+    post:
+      tags: [Administration - QR Credentials]
+      summary: Revoke a QR credential
+      operationId: revokeQrCredential
+      parameters:
+        - $ref: '#/components/parameters/QrCredentialId'
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: QR credential revoked.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/accounts/{id}/roles:
+    post:
+      tags: [Administration - Roles]
+      summary: Grant a role to an account
+      operationId: grantAccountRole
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantRoleRequest'
+      responses:
+        '201':
+          description: Role granted.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleGrant'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: The role is already actively granted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: ROLE_ALREADY_GRANTED
+                  message: Role is already granted.
+                  request_id: req-123
+
+  /api/v1/accounts/{id}/roles/{grantId}:
+    delete:
+      tags: [Administration - Roles]
+      summary: Revoke an account role grant
+      description: Sets `revoked_at`; the grant record is not hard-deleted.
+      operationId: revokeAccountRole
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/RoleGrantId'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '204':
+          description: Role grant revoked.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/accounts/{id}/unlock:
+    post:
+      tags: [Administration - Accounts]
+      summary: Unlock an account
+      description: Sets account status to ACTIVE and resets the failed-login counter to 0.
+      operationId: unlockAccount
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Account unlocked.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /internal/v1/employees/{code}/access-status:
+    get:
+      tags: [Internal - Employees]
+      summary: Get employee access status
+      description: |
+        Internal interface for M2 Gate and guard dashboard. This endpoint
+        is intended for internal mTLS-protected traffic and must not be
+        exposed to the public Internet.
+      operationId: getEmployeeAccessStatus
+      security: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: Employee code.
+          schema:
+            type: string
+          example: TMC-BD-0412
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Employee access status.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeAccessStatus'
+              example:
+                employee_code: TMC-BD-0412
+                factory_code: BD
+                employee_status: ACTIVE
+                active_key_id: k-BD0412-01
+                may_enter: true
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /internal/v1/employees/{id}:
+    get:
+      tags: [Internal - Employees]
+      summary: Get basic employee information by ID
+      description: |
+        Internal interface for M3 and M4. Returns the `v_employee_basic`
+        projection and does not include PII. Protected by mTLS.
+      operationId: getInternalEmployee
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeId'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Basic employee information without PII.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeBasic'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /internal/v1/edge/{factory}/snapshot:
+    get:
+      tags: [Internal - Edge]
+      summary: Get a factory verification snapshot
+      description: |
+        Internal Edge Sync Agent interface. Returns all verification public
+        keys and emergency-token hashes for the specified factory, together
+        with the snapshot timestamp. Protected by mTLS.
+      operationId: getEdgeSnapshot
+      security: []
+      parameters:
+        - name: factory
+          in: path
+          required: true
+          schema:
+            type: string
+          example: LA
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Factory verification snapshot.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeSnapshot'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /internal/v1/edge/{factory}/events:
+    get:
+      tags: [Internal - Edge]
+      summary: Get outbox events for a factory
+      description: |
+        Internal Edge Sync Agent interface. Delivers outbox events using
+        at-least-once delivery semantics. The consumer should use the
+        `next_after` cursor to continue reading. Protected by mTLS.
+      operationId: getEdgeEvents
+      security: []
+      parameters:
+        - name: factory
+          in: path
+          required: true
+          schema:
+            type: string
+          example: LA
+        - name: after
+          in: query
+          required: false
+          description: Return events after this event ID.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Outbox event page.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeEventPage'
+
+  /internal/v1/edge/{factory}/emergency-token-usage:
+    post:
+      tags: [Internal - Edge]
+      summary: Report emergency-token usage from Edge
+      description: |
+        Internal Edge Sync Agent interface. Reports token hashes and usage
+        timestamps. The operation is idempotent. Protected by mTLS.
+      operationId: reportEmergencyTokenUsage
+      security: []
+      parameters:
+        - name: factory
+          in: path
+          required: true
+          schema:
+            type: string
+          example: LA
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/EmergencyTokenUsageItem'
+            example:
+              - token_hash: 8Gqgr...hash
+                used_at: '2026-11-14T08:02:11Z'
+      responses:
+        '204':
+          description: Emergency-token usage accepted.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access token. The JWT subject (`sub`) is the account_id.
+        Effective permissions are checked server-side through
+        `v_account_effective_permissions`; permissions are not embedded
+        in the JWT.
+    RefreshTokenCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: |
+        Refresh token cookie. HttpOnly, Secure, SameSite=Lax, Path=/api/v1/auth.
+        It is used by the public refresh and logout endpoints.
+
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Correlation ID stored in `audit_log.request_id`.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Idempotency key for POST requests. The service derives new row UUIDs
+        from this key so retries do not create duplicate records.
+      schema:
+        type: string
+        minLength: 1
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Expected resource version from the ETag returned by GET.
+      schema:
+        type: string
+      example: '"1"'
+    Origin:
+      name: Origin
+      in: header
+      required: false
+      description: Origin header validated by refresh/logout endpoints.
+      schema:
+        type: string
+        format: uri
+    EmployeeId:
+      name: id
+      in: path
+      required: true
+      description: Employee UUID.
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: id
+      in: path
+      required: true
+      description: Device identifier.
+      schema:
+        type: string
+    QrCredentialId:
+      name: id
+      in: path
+      required: true
+      description: QR credential identifier.
+      schema:
+        type: string
+    AccountId:
+      name: id
+      in: path
+      required: true
+      description: Account UUID.
+      schema:
+        type: string
+        format: uuid
+    RoleGrantId:
+      name: grantId
+      in: path
+      required: true
+      description: Role grant identifier.
+      schema:
+        type: string
+
+  headers:
+    RequestId:
+      description: Request correlation ID.
+      schema:
+        type: string
+    ETag:
+      description: Current resource version, quoted.
+      schema:
+        type: string
+      example: '"2"'
+    RefreshTokenCookie:
+      description: |
+        Rotating refresh token cookie. The raw refresh token is not returned
+        in the JSON response.
+      schema:
+        type: string
+      example: refresh_token=opaque-token; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=604800
+
+  responses:
+    ValidationError:
+      description: Request validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: VALIDATION_FAILED
+              message: Request validation failed.
+              request_id: req-123
+    ForbiddenError:
+      description: Caller does not have the required effective permission.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: FORBIDDEN
+              message: Insufficient permission.
+              request_id: req-123
+    NotFoundError:
+      description: Requested resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Resource not found.
+              request_id: req-123
+    VersionConflict:
+      description: |
+        The supplied If-Match version is stale. The resource was not updated.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: VERSION_CONFLICT
+              message: Resource version does not match.
+              request_id: req-123
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable error code.
+              example: DEVICE_ALREADY_BOUND
+            message:
+              type: string
+              example: This phone is registered to another employee. Contact HR.
+            request_id:
+              type: string
+              description: Correlation ID, when available.
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: employee001
+        password:
+          type: string
+          format: password
+          example: password
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Short-lived JWT access token.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Access token lifetime in seconds.
+          example: 900
+
+    EmployeeStatus:
+      type: string
+      description: Employee status. Values should be kept in sync with the database enum/check constraint.
+      enum: [ACTIVE, SUSPENDED, TERMINATED, DISABLED]
+
+    Employee:
+      type: object
+      description: |
+        Employee representation. The draft does not enumerate the complete
+        employee response fields. PII properties are omitted unless the
+        caller has `employee:read_pii`.
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        employee_code:
+          type: string
+        factory_code:
+          type: string
+        status:
+          $ref: '#/components/schemas/EmployeeStatus'
+        phone_number:
+          type: string
+          description: PII; omitted without employee:read_pii.
+        work_email:
+          type: string
+          format: email
+          description: PII; omitted without employee:read_pii.
+        national_id:
+          type: string
+          description: PII; omitted without employee:read_pii.
+        version:
+          type: integer
+          description: Resource version represented by the ETag response header.
+      additionalProperties: true
+
+    EmployeeCreateRequest:
+      type: object
+      description: |
+        Employee creation payload. The source draft does not specify its
+        complete field list. Define required fields and validation constraints
+        from the employee schema and implementation before production use.
+      additionalProperties: true
+
+    EmployeeUpdateRequest:
+      type: object
+      description: |
+        Partial employee profile update. The source draft does not enumerate
+        mutable fields. Define the allowed properties from the service contract.
+      minProperties: 1
+      additionalProperties: true
+
+    EmployeePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Employee'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Cursor for the next page; null or omitted when there is no next page.
+
+    ChangeEmployeeStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          $ref: '#/components/schemas/EmployeeStatus'
+        reason:
+          type: string
+        terminated_on:
+          type: string
+          format: date
+          nullable: true
+
+    ChangeEmployeeStatusResponse:
+      type: object
+      required: [employee_id, status, revoked]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/EmployeeStatus'
+        revoked:
+          type: object
+          properties:
+            qr_credentials:
+              type: integer
+            emergency_tokens:
+              type: integer
+
+    AuditPage:
+      type: object
+      description: |
+        Audit history page. Audit entry properties are not specified in this
+        API draft and must be aligned with the audit_log projection.
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        next_cursor:
+          type: string
+          nullable: true
+      additionalProperties: true
+
+    DevicePlatform:
+      type: string
+      enum: [WEB_PWA]
+      description: Platform currently specified by the draft.
+
+    RegisterDeviceRequest:
+      type: object
+      required: [platform, public_key]
+      properties:
+        fingerprint_hash:
+          type: string
+          nullable: true
+          description: Optional auxiliary metadata; not proof of device identity.
+        platform:
+          $ref: '#/components/schemas/DevicePlatform'
+        model:
+          type: string
+          nullable: true
+          description: May contain browser information, e.g. Chrome on Android.
+        app_version:
+          type: string
+          nullable: true
+        public_key:
+          type: string
+          description: Base64-encoded Ed25519 public key (32 bytes).
+      additionalProperties: false
+
+    RegisterDeviceResponse:
+      type: object
+      required: [device_id, key_id, algorithm, token_ttl_seconds, not_after]
+      properties:
+        device_id:
+          type: string
+        key_id:
+          type: string
+        algorithm:
+          type: string
+          enum: [ED25519]
+        token_ttl_seconds:
+          type: integer
+          example: 30
+        not_after:
+          type: string
+          format: date-time
+
+    QrCredentialMetadata:
+      type: object
+      description: Active key metadata; the draft specifies key_id, TTL and expiry.
+      required: [key_id, token_ttl_seconds, not_after]
+      properties:
+        key_id:
+          type: string
+        token_ttl_seconds:
+          type: integer
+          example: 30
+        not_after:
+          type: string
+          format: date-time
+        algorithm:
+          type: string
+          enum: [ED25519]
+
+    RotateQrCredentialRequest:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: string
+          description: Base64-encoded Ed25519 public key (32 bytes).
+      additionalProperties: false
+
+    RotateQrCredentialResponse:
+      type: object
+      required: [key_id]
+      properties:
+        key_id:
+          type: string
+
+    IssueEmergencyTokensRequest:
+      type: object
+      required: [count]
+      properties:
+        count:
+          type: integer
+          minimum: 1
+          maximum: 5
+      additionalProperties: false
+
+    IssueEmergencyTokensResponse:
+      type: object
+      description: Raw token values are returned only once; only hashes are stored.
+      properties:
+        tokens:
+          type: array
+          items:
+            type: string
+          maxItems: 5
+      additionalProperties: true
+
+    GrantRoleRequest:
+      type: object
+      required: [role_code]
+      properties:
+        role_code:
+          type: string
+        factory_code:
+          type: string
+          nullable: true
+      additionalProperties: false
+
+    RoleGrant:
+      type: object
+      properties:
+        grant_id:
+          type: string
+        account_id:
+          type: string
+          format: uuid
+        role_code:
+          type: string
+        factory_code:
+          type: string
+          nullable: true
+        granted_at:
+          type: string
+          format: date-time
+      additionalProperties: true
+
+    EmployeeAccessStatus:
+      type: object
+      required: [employee_code, factory_code, employee_status, may_enter]
+      properties:
+        employee_code:
+          type: string
+        factory_code:
+          type: string
+        employee_status:
+          $ref: '#/components/schemas/EmployeeStatus'
+        active_key_id:
+          type: string
+          nullable: true
+        may_enter:
+          type: boolean
+
+    EmployeeBasic:
+      type: object
+      description: Basic employee projection from v_employee_basic; no PII.
+      additionalProperties: true
+
+    EdgeSnapshot:
+      type: object
+      required: [as_of]
+      properties:
+        as_of:
+          type: string
+          format: date-time
+        verification_keys:
+          type: array
+          description: Verification public keys for the factory.
+          items:
+            type: object
+            additionalProperties: true
+        emergency_token_hashes:
+          type: array
+          description: Emergency-token hashes for the factory.
+          items:
+            type: object
+            additionalProperties: true
+      additionalProperties: true
+
+    EdgeEvent:
+      type: object
+      required: [event_id, event_type, occurred_at, payload]
+      properties:
+        event_id:
+          type: string
+        event_type:
+          type: string
+          example: QrCredentialRevoked
+        occurred_at:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+
+    EdgeEventPage:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/EdgeEvent'
+        next_after:
+          type: string
+          nullable: true
+
+    EmergencyTokenUsageItem:
+      type: object
+      required: [token_hash, used_at]
+      properties:
+        token_hash:
+          type: string
+        used_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    DynamicQrPayload:
+      type: object
+      description: |
+        QR payload generated locally by the Employee PWA. Refreshed every
+        30 seconds and signed with the Ed25519 private key associated with
+        key_id. The exact signed byte representation must be canonicalized
+        consistently by the PWA and Validator. The Validator verifies the
+        original signed bytes and must not parse and re-serialize JSON
+        differently before signature verification. A successfully used nonce
+        must be persisted and rejected if presented again.
+      required: [version, employee_id, key_id, issued_at, expires_at, nonce, signature]
+      properties:
+        version:
+          type: integer
+          enum: [1]
+        employee_id:
+          type: string
+          format: uuid
+        key_id:
+          type: string
+        issued_at:
+          type: integer
+          format: int64
+          description: Unix timestamp in seconds.
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix timestamp in seconds; 30 seconds after issuance.
+        nonce:
+          type: string
+          description: Fresh 128-bit random value for each QR payload.
+        signature:
+          type: string
+          description: Base64url-encoded Ed25519 signature over the defined payload data.
+      additionalProperties: false
