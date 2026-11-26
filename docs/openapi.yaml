@@ -864,9 +864,16 @@ paths:
         - name: after
           in: query
           required: false
-          description: Return events after this event ID.
+          description: |
+            Return events whose `feed_seq` is greater than this value. Start
+            with 0 and then pass the previous page's `next_after`. Events are
+            kept for 30 days; an older cursor gets 410 and the Edge reloads the
+            snapshot.
           schema:
-            type: string
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
@@ -878,6 +885,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EdgeEventPage'
+        '410':
+          description: The cursor is older than the retained events; reload the snapshot.
 
   /internal/v1/edge/{factory}/emergency-token-usage:
     post:
@@ -950,7 +959,9 @@ components:
       required: false
       description: |
         Idempotency key for POST requests. The service derives new row UUIDs
-        from this key so retries do not create duplicate records.
+        from this key so retries do not create duplicate records. The response
+        is stored for 24 hours: a retry with the same key returns it, and a
+        retry with the same key but a different body returns 422.
       schema:
         type: string
         minLength: 1
@@ -1122,8 +1133,12 @@ components:
 
     EmployeeStatus:
       type: string
-      description: Employee status. Values should be kept in sync with the database enum/check constraint.
-      enum: [ACTIVE, SUSPENDED, TERMINATED, DISABLED]
+      description: |
+        Employee status, same values as the database enum `user_qr.employee_status`.
+        ACTIVE = working; ON_LEAVE = on leave (keeps the job, cannot enter);
+        SUSPENDED = suspended (cannot enter); TERMINATED = left the company.
+        Login state is separate: see the account status (ACTIVE, LOCKED, DISABLED).
+      enum: [ACTIVE, ON_LEAVE, SUSPENDED, TERMINATED]
 
     Employee:
       type: object
@@ -1389,7 +1404,12 @@ components:
           format: date-time
         verification_keys:
           type: array
-          description: Verification public keys for the factory.
+          description: |
+            Verification public keys for the factory, from the database view
+            `v_edge_qr_verification`: key_id, algorithm, public_key,
+            token_ttl_seconds, not_after, employee_id, employee_code,
+            employee_status, employee_version, shift_code. No PII and no
+            device fingerprint.
           items:
             type: object
             additionalProperties: true
@@ -1403,8 +1423,12 @@ components:
 
     EdgeEvent:
       type: object
-      required: [event_id, event_type, occurred_at, payload]
+      required: [feed_seq, event_id, event_type, occurred_at, payload]
       properties:
+        feed_seq:
+          type: integer
+          format: int64
+          description: Position in the factory feed; strictly increasing, may have gaps.
         event_id:
           type: string
         event_type:
@@ -1426,8 +1450,10 @@ components:
           items:
             $ref: '#/components/schemas/EdgeEvent'
         next_after:
-          type: string
+          type: integer
+          format: int64
           nullable: true
+          description: feed_seq of the last event in this page; null when the page is empty.
 
     EmergencyTokenUsageItem:
       type: object
