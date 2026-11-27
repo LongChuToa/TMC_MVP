@@ -16,5 +16,17 @@ func main() {
 		return
 	}
 
+	sqlDB, err := server.Postgres.DB()
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to get PostgreSQL connection pool")
+		return
+	}
+	
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			log.Error().Err(err).Msg("Failed to close PostgreSQL connection pool")
+		}
+	}()
+
 	server.ApiService.Start()
 }

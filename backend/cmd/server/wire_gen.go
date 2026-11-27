@@ -11,6 +11,8 @@ import (
 	"TMC_MVP/internal/delivery/api"
 	"TMC_MVP/internal/delivery/api/handler"
 	"TMC_MVP/internal/delivery/api/middleware"
+	"TMC_MVP/internal/infra/postgres"
+	"gorm.io/gorm"
 )
 
 // Injectors from wire.go:
@@ -20,9 +22,14 @@ func InitializeServer() (*Server, error) {
 	auth := middleware.NewAuthMiddleware(configConfig)
 	health := handler.NewHealthHandler()
 	service := api.NewApiService(auth, health, configConfig)
+	db, err := postgres.Connect(configConfig)
+	if err != nil {
+		return nil, err
+	}
 	server := &Server{
 		Config:     configConfig,
 		ApiService: service,
+		Postgres:   db,
 	}
 	return server, nil
 }
@@ -32,4 +39,5 @@ func InitializeServer() (*Server, error) {
 type Server struct {
 	Config     *config.Config
 	ApiService *api.Service
+	Postgres   *gorm.DB
 }
