@@ -1,0 +1,26 @@
+name: tmc-backend
+
+services:
+  backend:
+    image: tmc-backend:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_PORT: "5000"
+      GIN_MODE: release
+      DB_HOST: tmc-pg
+      DB_PORT: "5432"
+      DATABASE_URL: ${DATABASE_URL:-}
+    ports:
+      - "127.0.0.1:${APP_PORT:-5000}:5000"
+    networks:
+      - database
+
+networks:
+  database:
+    external: true
+    name: ${DB_DOCKER_NETWORK:-db_default}

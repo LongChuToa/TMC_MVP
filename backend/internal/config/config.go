@@ -1,15 +1,17 @@
 package config
 
 import (
-	"log"
 	"os"
 	"strings"
 
 	"github.com/joho/godotenv"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 type Config struct {
 	AppPort        string
+	AppToken       string
 	DatabaseURL    string
 	DBHost         string
 	DBPort         string
@@ -21,12 +23,10 @@ type Config struct {
 }
 
 func LoadConfig() *Config {
-	if err := godotenv.Load(); err != nil {
-		log.Println("No .env file found, using environment variables")
-	}
 
 	return &Config{
-		AppPort:        getEnv("PORT", getEnv("APP_PORT", "5000")),
+		AppPort:        getEnv("APP_PORT", "5000"),
+		AppToken:       getEnv("APP_TOKEN", ""),
 		DatabaseURL:    strings.TrimSpace(getEnv("DATABASE_URL", "")),
 		DBHost:         getEnv("DB_HOST", "localhost"),
 		DBPort:         getEnv("DB_PORT", "5432"),
@@ -56,4 +56,19 @@ func splitCSV(value string) []string {
 		}
 	}
 	return result
+}
+
+func InitDotenv() error {
+	err := godotenv.Load()
+	if err != nil {
+		log.Warn().Msg(".env file not found, using system environment variables")
+		return err
+	}
+
+	return err
+}
+
+func InitZerolog() {
+	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
+	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr})
 }

@@ -8,23 +8,28 @@ package main
 
 import (
 	"TMC_MVP/internal/config"
-	"net/http"
+	"TMC_MVP/internal/delivery/api"
+	"TMC_MVP/internal/delivery/api/handler"
+	"TMC_MVP/internal/delivery/api/middleware"
 )
 
 // Injectors from wire.go:
 
-func InitializeServer() (*http.Server, func(), error) {
+func InitializeServer() (*Server, error) {
 	configConfig := config.LoadConfig()
-	db, cleanup, err := ProvideDatabase(configConfig)
-	if err != nil {
-		return nil, nil, err
+	auth := middleware.NewAuthMiddleware(configConfig)
+	health := handler.NewHealthHandler()
+	service := api.NewApiService(auth, health, configConfig)
+	server := &Server{
+		Config:     configConfig,
+		ApiService: service,
 	}
-	server, err := ProvideHTTPServer(configConfig, db)
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	return server, func() {
-		cleanup()
-	}, nil
+	return server, nil
+}
+
+// wire.go:
+
+type Server struct {
+	Config     *config.Config
+	ApiService *api.Service
 }
