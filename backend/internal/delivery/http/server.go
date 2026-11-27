@@ -2,12 +2,13 @@ package httpdelivery
 
 import (
 	"context"
-	"encoding/json"
 	"net"
 	"net/http"
 	"time"
 
 	"TMC_MVP/internal/config"
+
+	"github.com/gin-gonic/gin"
 )
 
 type Pinger interface {
@@ -15,23 +16,31 @@ type Pinger interface {
 }
 
 func NewServer(cfg *config.Config, database Pinger) *http.Server {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
-		writeHealth(w, http.StatusOK, "ok")
-	})
-	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	router := gin.New()
+	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery())
+	router.HandleMethodNotAllowed = true
+	_ = router.SetTrustedProxies(nil)
+
+	live := func(c *gin.Context) {
+		writeHealth(c, http.StatusOK, "ok")
+	}
+	ready := func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
 		defer cancel()
 		if database == nil || database.PingContext(ctx) != nil {
-			writeHealth(w, http.StatusServiceUnavailable, "unavailable")
+			writeHealth(c, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
-		writeHealth(w, http.StatusOK, "ok")
-	})
+		writeHealth(c, http.StatusOK, "ok")
+	}
+	router.GET("/health/live", live)
+	router.HEAD("/health/live", live)
+	router.GET("/health/ready", ready)
+	router.HEAD("/health/ready", ready)
 
 	return &http.Server{
 		Addr:              net.JoinHostPort("", cfg.AppPort),
-		Handler:           mux,
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -39,9 +48,7 @@ func NewServer(cfg *config.Config, database Pinger) *http.Server {
 	}
 }
 
-func writeHealth(w http.ResponseWriter, statusCode int, status string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+func writeHealth(c *gin.Context, statusCode int, status string) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(statusCode, gin.H{"status": status})
 }
