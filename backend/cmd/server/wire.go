@@ -23,6 +23,8 @@ func InitializeServer() (*Server, error) {
 	wire.Build(
 		config.LoadConfig,
 		postgres.Connect,
+		postgres.NewHealthChecker,
+		wire.Bind(new(handler.Pinger), new(*postgres.HealthChecker)),
 
 		middleware.NewAuthMiddleware,
 		handler.NewHealthHandler,

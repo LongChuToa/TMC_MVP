@@ -20,12 +20,13 @@ import (
 func InitializeServer() (*Server, error) {
 	configConfig := config.LoadConfig()
 	auth := middleware.NewAuthMiddleware(configConfig)
-	health := handler.NewHealthHandler()
-	service := api.NewApiService(auth, health, configConfig)
 	db, err := postgres.Connect(configConfig)
 	if err != nil {
 		return nil, err
 	}
+	healthChecker := postgres.NewHealthChecker(db)
+	health := handler.NewHealthHandler(healthChecker)
+	service := api.NewApiService(auth, health, configConfig)
 	server := &Server{
 		Config:     configConfig,
 		ApiService: service,

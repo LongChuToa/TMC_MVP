@@ -20,6 +20,7 @@ func NewApiService(authMiddleware *middleware.Auth,
 	engine := gin.Default()
 
 	engine.GET("/health", healthHandler.Check)
+	engine.GET("/health/ready", healthHandler.Ready)
 
 	return &Service{
 		engine: engine,

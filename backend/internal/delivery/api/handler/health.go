@@ -1,16 +1,23 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-type Health struct{}
+type Pinger interface {
+	PingContext(context.Context) error
+}
 
-func NewHealthHandler() *Health {
-	return &Health{}
+type Health struct {
+	database Pinger
+}
+
+func NewHealthHandler(database Pinger) *Health {
+	return &Health{database: database}
 }
 
 type HealthResponse struct {
@@ -19,10 +26,25 @@ type HealthResponse struct {
 }
 
 func (h *Health) Check(c *gin.Context) {
+	write(c, http.StatusOK, "ok")
+}
+
+func (h *Health) Ready(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
+	if h.database == nil || h.database.PingContext(ctx) != nil {
+		write(c, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	write(c, http.StatusOK, "ok")
+}
+
+func write(c *gin.Context, statusCode int, status string) {
 	response := &HealthResponse{
-		Status:    "ok",
+		Status:    status,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	c.JSON(http.StatusOK, response)
+	c.Header("Cache-Control", "no-store")
+	c.JSON(statusCode, response)
 }
