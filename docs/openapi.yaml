@@ -1154,6 +1154,20 @@ components:
           type: string
         factory_code:
           type: string
+        full_name:
+          type: string
+        department:
+          type: string
+        job_title:
+          type: string
+        shift_code:
+          type: string
+        hired_on:
+          type: string
+          format: date
+        terminated_on:
+          type: string
+          format: date
         status:
           $ref: '#/components/schemas/EmployeeStatus'
         phone_number:
