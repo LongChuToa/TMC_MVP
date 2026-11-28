@@ -464,8 +464,9 @@ PostgreSQL 16 supports logical replication, so the report's original plan (publi
 ### 9.3 Optional PostgreSQL-only extras (not in the scripts)
 
 ```sql
--- Purge published outbox rows (run daily, e.g. with pg_cron or the app scheduler)
-DELETE FROM user_qr.outbox_events WHERE published_at < now() - INTERVAL '30 days';
+-- The application relay prunes published outbox rows after 30 days and updates
+-- V006 edge_feed_state.pruned_through in the same transaction. Do not delete
+-- published history independently; it would bypass cursor-expiration tracking.
 -- Partition audit_log by month once it grows past a few million rows
 -- (CREATE TABLE … PARTITION BY RANGE (occurred_at)).
 ```

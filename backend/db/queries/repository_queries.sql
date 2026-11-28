@@ -398,23 +398,35 @@ BEGIN;
 
 SELECT pg_advisory_xact_lock(hashtext('user_qr.outbox_feed'));
 
+WITH pending AS MATERIALIZED (
+    SELECT event_id, occurred_at FROM user_qr.outbox_events
+    WHERE published_at IS NULL ORDER BY occurred_at, event_id LIMIT 500 FOR UPDATE
+), numbered AS MATERIALIZED (
+    SELECT event_id, nextval('user_qr.outbox_feed_seq') AS position
+    FROM pending ORDER BY occurred_at, event_id
+)
 UPDATE user_qr.outbox_events o
-SET feed_seq = nextval('user_qr.outbox_feed_seq'),
-    published_at = now(),
+SET feed_seq = n.position,
+    published_at = clock_timestamp(),
     publish_attempts = o.publish_attempts + 1
-FROM (SELECT event_id FROM user_qr.outbox_events
-      WHERE published_at IS NULL
-      ORDER BY occurred_at, event_id
-      LIMIT 500) p
-WHERE o.event_id = p.event_id
+FROM numbered n
+WHERE o.event_id = n.event_id
 RETURNING o.feed_seq, o.event_id, o.event_type;
 
 COMMIT;
 
--- Housekeeping (daily). An Edge whose cursor is older than the oldest kept
--- feed_seq must reload the snapshot (UC-15) instead.
+-- The runtime relay prunes published history in its transaction. Always update
+-- the durable watermark together with deletion; gaps in sequences are normal.
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtext('user_qr.outbox_feed'));
+UPDATE user_qr.edge_feed_state
+SET pruned_through=GREATEST(pruned_through, COALESCE(
+    (SELECT max(feed_seq) FROM user_qr.outbox_events
+     WHERE published_at < clock_timestamp() - INTERVAL '30 days'), 0))
+WHERE singleton;
 DELETE FROM user_qr.outbox_events
-WHERE published_at IS NOT NULL AND published_at < now() - INTERVAL '30 days';
+WHERE feed_seq <= (SELECT pruned_through FROM user_qr.edge_feed_state WHERE singleton);
+COMMIT;
 
 DELETE FROM user_qr.refresh_tokens   WHERE expires_at < now() - INTERVAL '1 day';
 DELETE FROM user_qr.idempotency_keys WHERE expires_at < now();

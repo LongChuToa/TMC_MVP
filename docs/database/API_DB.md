@@ -2,7 +2,7 @@
 
 This brief covers the REST API that the M1 service exposes on top of the `user_qr` schema. Every endpoint maps to a use case (UC‑xx) in `backend/db/queries/repository_queries.sql`.
 
-The implemented User Management scope contains 14 operations: Authentication, Employees, Employee Audit, Administration - Roles, Administration - Accounts and Internal - Employees. Device/QR/Edge operations below remain contracts for separate implementation. The detailed request/response contract is [OpenAPI](../openapi.yaml).
+The backend implements all 23 operations below: 14 User Management operations and 9 Device/QR/Edge operations, plus the UC-16 outbox relay. The detailed request/response contract is [OpenAPI](../openapi.yaml).
 
 ## Conventions
 
@@ -11,7 +11,7 @@ The implemented User Management scope contains 14 operations: Authentication, Em
 | Base path | `/api/v1` for public endpoints; `/internal/v1` for module and Edge interfaces (mTLS, not reachable from the Internet) |
 | Auth | `Authorization: Bearer <JWT>`. The JWT `sub` is the `account_id`. Each request is checked with UC‑12 against `v_account_effective_permissions`. |
 | Concurrency | `GET` returns `ETag: "<version>"`. `PATCH` and status changes require `If-Match`; a stale version returns **409**. |
-| Idempotency | `POST` requests accept `Idempotency-Key`. The service derives the new row UUIDs from it and stores the response for 24 h in `idempotency_keys` (UC‑21). A retry gets the stored response; the same key with a different body gets **422**. |
+| Idempotency | Public mutations accept `Idempotency-Key`. The service claims the key and stores the response for 24 h in `idempotency_keys` (UC‑21); QR mutations create random row UUIDs inside that claimed transaction. A retry gets the stored response; the same key with a different body gets **422**. |
 | Tracing | `X-Request-Id` is a UUID, returned in the response and stored unchanged in `audit_log.request_id` when an audit entry is written. Omitted IDs are generated. A malformed, empty or repeated supplied header returns 400 with a newly generated correlation UUID. |
 | Errors | `{"error": {"code": "DEVICE_ALREADY_BOUND", "message": "...", "request_id": "..."}}` |
 | PII | Fields such as `phone_number`, `work_email` and `national_id` appear only for callers with `employee:read_pii`; otherwise they are omitted. |
@@ -65,7 +65,18 @@ The implemented User Management scope contains 14 operations: Authentication, Em
 
 V005 makes `v_access_status` and `v_edge_qr_verification` share `v_usable_qr_credentials`: credential ACTIVE and unexpired, corresponding device ACTIVE and owned by the same employee. `may_enter` additionally requires employee ACTIVE. The helper is internal to M1; external view columns and grants stay compatible.
 
-The existing HTTP transport is unchanged. Internal endpoint middleware still requires a client certificate in a transport-verified TLS chain; plain HTTP receives 403. No forwarded certificate header is trusted. SUSPENDED accounts still receive no effective business permissions from `v_account_effective_permissions`; this change does not implement an appeal portal.
+Internal endpoint middleware requires a client certificate in a transport-verified TLS chain; plain HTTP receives 403. Set `TLS_CERT_FILE`, `TLS_KEY_FILE` and `TLS_CLIENT_CA_FILE` together to enable the HTTPS listener. Public requests may omit a client certificate; internal requests must present one signed by the configured CA. No forwarded certificate header is trusted. SUSPENDED accounts receive no effective business permissions from `v_account_effective_permissions`.
+
+## QR and Edge implementation
+
+- The `usermanagement/qr` and `usermanagement/edgesync` use cases share the existing model, port, transaction, permission, audit and encrypted replay workflows. HTTP adapters live in `handler/qr` and `handler/edgesync`; PostgreSQL adapters remain in the existing repository package.
+- Device enrollment, replacement, rotation, emergency issuance and administrative revocation serialize on the employee row, alongside suspension/termination. An ACTIVE employee is required for self-service mutations; ON_LEAVE may still read existing usable credential metadata. Each employee has at most one ACTIVE device and credential.
+- Public keys and optional fingerprints are canonical standard-base64 encodings of exactly 32 bytes. Enrollment creates a 90-day credential with fixed QR TTL 30 seconds. Rotation accepts an expired ACTIVE credential if its device remains ACTIVE, revokes the old key's emergency tokens and registers a fresh public key. The PWA creates and retains the private key.
+- At most five unexpired ISSUED emergency tokens may exist per employee. Their validity ends at the earlier of 72 hours or the credential expiry. Raw secrets appear only in the issuance/replay response; the database stores SHA-256 hashes and an encrypted replay envelope. Events contain hashes, never raw tokens.
+- Internal usage reports accept 1–500 records and validate the factory and the original usage time against the token's validity window. Reports deduplicate by `(factory_id, token_hash, used_at)`; this natural idempotency also covers conflict reports. The optional request `Idempotency-Key` is not an account-scoped replay key on this internal interface. A conflicting use or a report for a revoked token preserves the terminal state and records an audit/outbox anomaly.
+- The relay starts with the server, runs every two seconds and publishes batches of at most 500 under the shared advisory lock. State changes, audit and outbox inserts commit together. Each snapshot includes `next_after`, read with both projections in one database statement; the Edge resumes the feed from that cursor. Feed pages include factory-specific and global events in increasing `feed_seq` order and contain at most 500 events.
+- Migration V006 adds the durable pruning watermark and usage-report deduplication table. Relay cleanup retains 30 days of published events and updates the watermark transactionally. A positive cursor below that watermark returns 410; ordinary sequence gaps do not. On 410, replace the local cache with a fresh snapshot and resume at its `next_after`. Consumers must tolerate repeated state-transfer events, including events that were pending publication when a snapshot was taken.
+- SIGINT/SIGTERM cancels the relay and gracefully shuts down HTTP before closing the database pool.
 
 ## Examples
 
@@ -142,7 +153,7 @@ GET /internal/v1/edge/LA/events?after=3
 | 409 | `DEVICE_ALREADY_BOUND` | 23505 on `uq_devices_active_fingerprint` |
 | 409 | `ROLE_ALREADY_GRANTED` | 23505 on `uq_account_roles_active` |
 | 401 | `SESSION_EXPIRED` | UC‑18: refresh token not found, expired, or revoked (reuse also revokes the family) |
-| 410 | `CURSOR_EXPIRED` | UC‑20: `after` is older than the oldest kept `feed_seq` |
+| 410 | `CURSOR_EXPIRED` | UC‑20: a positive `after` is below the durable pruning watermark |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | UC‑21: same key, different `request_hash` |
 | 409 | `DUPLICATE_EMPLOYEE` | 23505 on `uq_employees_code`, `uq_employees_work_email`, `uq_employees_national_id`, `uq_employees_hr_external` |
 | 409 | `DUPLICATE_USERNAME` | 23505 on the case-insensitive username index |
@@ -171,4 +182,4 @@ EdgeFeedReader            eventsAfter(factory, feedSeq, limit)
 UnitOfWork                run(tx -> ...) in one transaction
 ```
 
-The implemented User Management services live in `backend/internal/usecase/usermanagement/{employees,accounts,authentication,internalemployee,seeding}` and depend on application ports and domain types. Their PostgreSQL implementations live in `backend/internal/infra/postgres/usermanagement/repository`; command/HTTP composition supplies concrete adapters. The separate `backend/cmd/seed-users` command uses the same UnitOfWork and security adapters without introducing SQL or framework dependencies into the use case. Device enrollment, QR and Edge services listed conceptually above remain separate implementation work.
+The implemented services live in `backend/internal/usecase/usermanagement/{employees,accounts,authentication,internalemployee,seeding,qr,edgesync}` and depend on application ports and domain types. PostgreSQL implementations extend the existing repository package, including `devices.go`, `credentials.go`, `emergency_tokens.go` and the Edge adapter. Command/HTTP composition supplies concrete adapters. The separate `backend/cmd/seed-users` command uses the same UnitOfWork and security adapters without introducing SQL or framework dependencies into the use case.

@@ -1,8 +1,8 @@
 package repository
 
 import (
-	"database/sql"
 	"TMC_MVP/internal/usecase/usermanagement/port"
+	"database/sql"
 )
 
 func New(tx *sql.Tx) port.Repositories {
@@ -12,7 +12,8 @@ func New(tx *sql.Tx) port.Repositories {
 		Grants: &grantRepository{tx}, Access: &accessRepository{tx},
 		Sessions: &sessionRepository{tx}, Audit: &auditRepository{tx},
 		Events: &eventWriter{tx}, Replays: &replayRepository{tx},
-		Credentials: &credentialRevoker{tx}, EmergencyTokens: &emergencyTokenRevoker{tx},
-		Devices: &deviceRevoker{tx}, Internal: &internalReader{tx},
+		Credentials: &credentialRepository{tx}, EmergencyTokens: &emergencyTokenRepository{tx},
+		Devices: &deviceRepository{tx}, Internal: &internalReader{tx},
+		Edge: &edgeRepository{tx},
 	}
 }

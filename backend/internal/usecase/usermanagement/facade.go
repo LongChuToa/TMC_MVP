@@ -3,13 +3,13 @@
 package usermanagement
 
 import (
- "TMC_MVP/internal/usecase/usermanagement/accounts"
- "TMC_MVP/internal/usecase/usermanagement/authentication"
- "TMC_MVP/internal/usecase/usermanagement/employees"
- "TMC_MVP/internal/usecase/usermanagement/internalemployee"
- "TMC_MVP/internal/usecase/usermanagement/model"
- "TMC_MVP/internal/usecase/usermanagement/policy"
- "TMC_MVP/internal/usecase/usermanagement/port"
+	"TMC_MVP/internal/usecase/usermanagement/accounts"
+	"TMC_MVP/internal/usecase/usermanagement/authentication"
+	"TMC_MVP/internal/usecase/usermanagement/employees"
+	"TMC_MVP/internal/usecase/usermanagement/internalemployee"
+	"TMC_MVP/internal/usecase/usermanagement/model"
+	"TMC_MVP/internal/usecase/usermanagement/policy"
+	"TMC_MVP/internal/usecase/usermanagement/port"
 )
 
 type EmployeeRepository = port.EmployeeRepository

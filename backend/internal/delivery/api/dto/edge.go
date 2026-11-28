@@ -4,8 +4,9 @@ import "time"
 
 type EdgeSnapshot struct {
 	AsOf                 time.Time `json:"as_of"`
-	VerificationKeys     []Object  `json:"verification_keys,omitempty"`
-	EmergencyTokenHashes []Object  `json:"emergency_token_hashes,omitempty"`
+	NextAfter            int64     `json:"next_after"`
+	VerificationKeys     []Object  `json:"verification_keys"`
+	EmergencyTokenHashes []Object  `json:"emergency_token_hashes"`
 }
 
 type EdgeEvent struct {
@@ -18,5 +19,5 @@ type EdgeEvent struct {
 
 type EdgeEventPage struct {
 	Events    []EdgeEvent `json:"events"`
-	NextAfter *int64      `json:"next_after,omitempty"`
+	NextAfter *int64      `json:"next_after"`
 }

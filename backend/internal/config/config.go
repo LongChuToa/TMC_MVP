@@ -10,35 +10,41 @@ import (
 )
 
 type Config struct {
-	AppPort        string
-	AppToken       string
-	DatabaseURL    string
-	DBHost         string
-	DBPort         string
-	DBUser         string
-	DBPassword     string
-	DBName         string
-	JWTSecret      string
+	AppPort          string
+	AppToken         string
+	DatabaseURL      string
+	DBHost           string
+	DBPort           string
+	DBUser           string
+	DBPassword       string
+	DBName           string
+	JWTSecret        string
 	PIIEncryptionKey string
-	PIIIndexKey string
-	AllowedOrigins []string
+	PIIIndexKey      string
+	AllowedOrigins   []string
+	TLSCertFile      string
+	TLSKeyFile       string
+	TLSClientCAFile  string
 }
 
 func LoadConfig() *Config {
 
 	return &Config{
-		AppPort:        getEnv("APP_PORT", "5000"),
-		AppToken:       getEnv("APP_TOKEN", ""),
-		DatabaseURL:    strings.TrimSpace(getEnv("DATABASE_URL", "")),
-		DBHost:         getEnv("DB_HOST", "localhost"),
-		DBPort:         getEnv("DB_PORT", "5432"),
-		DBUser:         getEnv("DB_USER", "tmc-dev"),
-		DBPassword:     getEnv("DB_PASSWORD", "tmc-dev-password"),
-		DBName:         getEnv("DB_NAME", "tmc"),
-		JWTSecret:      getEnv("JWT_SECRET_KEY", "secret-key-at-local-development"),
+		AppPort:          getEnv("APP_PORT", "5000"),
+		AppToken:         getEnv("APP_TOKEN", ""),
+		DatabaseURL:      strings.TrimSpace(getEnv("DATABASE_URL", "")),
+		DBHost:           getEnv("DB_HOST", "localhost"),
+		DBPort:           getEnv("DB_PORT", "5432"),
+		DBUser:           getEnv("DB_USER", "tmc-dev"),
+		DBPassword:       getEnv("DB_PASSWORD", "tmc-dev-password"),
+		DBName:           getEnv("DB_NAME", "tmc"),
+		JWTSecret:        getEnv("JWT_SECRET_KEY", "secret-key-at-local-development"),
 		PIIEncryptionKey: getEnv("PII_ENCRYPTION_KEY", ""),
-		PIIIndexKey: getEnv("PII_INDEX_KEY", ""),
-		AllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
+		PIIIndexKey:      getEnv("PII_INDEX_KEY", ""),
+		AllowedOrigins:   splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
+		TLSCertFile:      getEnv("TLS_CERT_FILE", ""),
+		TLSKeyFile:       getEnv("TLS_KEY_FILE", ""),
+		TLSClientCAFile:  getEnv("TLS_CLIENT_CA_FILE", ""),
 	}
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start PostgreSQL 16, apply migrations V001..V005, load SQL fixtures, run checks.
+# Start PostgreSQL 16, apply migrations V001..V006, load SQL fixtures, run checks.
 # Usage (from backend/db/):  ./scripts/setup.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,6 +13,7 @@ for f in migrations/V001__create_user_qr_schema.sql \
          migrations/V003__interface_views.sql \
          migrations/V004__db_roles_and_grants.sql \
          migrations/V005__align_credential_device_views.sql \
+         migrations/V006__edge_feed_retention.sql \
          seed/sample_data.sql; do
   echo ">> $f"
   "${PSQL[@]}" -f "/work/$f"

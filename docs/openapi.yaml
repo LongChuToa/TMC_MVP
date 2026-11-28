@@ -25,9 +25,12 @@ info:
     - Request IDs are UUIDs and are generated when omitted.
     - Refresh/logout retain optional Origin validation and require the signed
       CSRF cookie/header proof when a correctly formatted refresh cookie is present.
-    - User Management implements Authentication, Employees, Employee Audit,
-      Administration - Roles, Administration - Accounts and Internal - Employees.
-      QR, device enrollment and Edge operations remain separate implementation work.
+    - All 23 documented operations are implemented, including Device/QR/Edge.
+      An outbox relay publishes events every two seconds.
+    - QR credentials have a 90-day lifetime. Emergency tokens expire after at
+      most 72 hours and never outlive their credential. At most five are live.
+    - Configure TLS_CERT_FILE, TLS_KEY_FILE and TLS_CLIENT_CA_FILE together
+      for an HTTPS listener that verifies client certificates on internal routes.
   contact:
     name: M1 API
   license:
@@ -514,6 +517,9 @@ paths:
         to the API. Registration replaces the previous phone. `fingerprint_hash`
         is optional auxiliary metadata and is not proof of device identity.
         The PWA key is not claimed to be hardware-backed.
+        Enrollment requires employee ACTIVE. Public keys and supplied fingerprints
+        must use canonical standard base64 for exactly 32 bytes. New credentials
+        expire after 90 days and use a fixed QR payload TTL of 30 seconds.
       operationId: registerMyDevice
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -608,6 +614,8 @@ paths:
       description: |
         Registers a replacement Ed25519 public key and returns its new key_id.
         The private key is generated and retained by the PWA.
+        The employee and device must be ACTIVE. An expired ACTIVE credential
+        may be rotated. Emergency tokens belonging to the old key are revoked.
       operationId: rotateMyQrCredential
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -643,6 +651,9 @@ paths:
         Issues at most 5 emergency tokens. Raw token values are returned once;
         only token hashes are stored by the service. Store the returned raw
         values securely because they cannot be retrieved later.
+        At most five unexpired ISSUED tokens may exist per employee. Validity
+        ends after 72 hours or at the credential expiry, whichever comes first.
+        Idempotent retries replay the encrypted original response.
       operationId: issueEmergencyTokens
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -906,6 +917,9 @@ paths:
         Internal Edge Sync Agent interface. Returns all verification public
         keys and emergency-token hashes for the specified factory, together
         with the snapshot timestamp. Protected by mTLS.
+        The response also includes next_after, read in the same database
+        statement as both projections. Resume events from that cursor and
+        tolerate repeated state transfers from previously unpublished events.
       operationId: getEdgeSnapshot
       security: []
       parameters:
@@ -980,6 +994,13 @@ paths:
       description: |
         Internal Edge Sync Agent interface. Reports token hashes and usage
         timestamps. The operation is idempotent. Protected by mTLS.
+        Accepts 1 to 500 records. token_hash is standard base64 for 32 bytes.
+        Each token must belong to an employee of the requested factory and
+        used_at must be within its validity window, with at most 30 seconds
+        of future clock skew. Reports deduplicate by factory, hash and used_at,
+        including conflicting reports; the optional Idempotency-Key is not used
+        as an account-scoped replay key. A conflicting report preserves terminal
+        token state and records an audit anomaly.
       operationId: reportEmergencyTokenUsage
       security: []
       parameters:
@@ -997,6 +1018,8 @@ paths:
           application/json:
             schema:
               type: array
+              minItems: 1
+              maxItems: 500
               items:
                 $ref: '#/components/schemas/EmergencyTokenUsageItem'
             example:
@@ -1846,11 +1869,16 @@ components:
 
     EdgeSnapshot:
       type: object
-      required: [as_of]
+      required: [as_of, next_after, verification_keys, emergency_token_hashes]
       properties:
         as_of:
           type: string
           format: date-time
+        next_after:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Published feed cursor read with the snapshot. Resume events from this position.
         verification_keys:
           type: array
           description: |

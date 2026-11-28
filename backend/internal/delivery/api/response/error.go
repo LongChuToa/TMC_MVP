@@ -17,16 +17,30 @@ func Error(c *gin.Context, err error) {
 	}
 	status := http.StatusInternalServerError
 	switch failure.Kind {
-	case fault.Invalid: status = http.StatusBadRequest
-	case fault.Unauthorized: status = http.StatusUnauthorized
-	case fault.Forbidden: status = http.StatusForbidden
-	case fault.NotFound: status = http.StatusNotFound
-	case fault.Conflict: status = http.StatusConflict
-	case fault.Locked: status = http.StatusLocked
-	case fault.Unprocessable: status = http.StatusUnprocessableEntity
-	case fault.Unavailable: status = http.StatusServiceUnavailable
+	case fault.Invalid:
+		status = http.StatusBadRequest
+	case fault.Unauthorized:
+		status = http.StatusUnauthorized
+	case fault.Forbidden:
+		status = http.StatusForbidden
+	case fault.NotFound:
+		status = http.StatusNotFound
+	case fault.Conflict:
+		status = http.StatusConflict
+	case fault.Locked:
+		status = http.StatusLocked
+	case fault.Unprocessable:
+		status = http.StatusUnprocessableEntity
+	case fault.Unavailable:
+		status = http.StatusServiceUnavailable
+	case fault.RateLimited:
+		status = http.StatusTooManyRequests
+	case fault.Gone:
+		status = http.StatusGone
 	}
-	if status == http.StatusUnauthorized { c.Header("WWW-Authenticate", "Bearer") }
+	if status == http.StatusUnauthorized {
+		c.Header("WWW-Authenticate", "Bearer")
+	}
 	c.AbortWithStatusJSON(status, dto.ErrorResponse{Error: dto.ErrorDetail{Code: failure.Code,
 		Message: failure.Message, RequestID: c.Writer.Header().Get("X-Request-Id")}})
 }

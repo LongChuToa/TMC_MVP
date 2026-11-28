@@ -32,6 +32,6 @@ USER app
 EXPOSE 5000
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null "http://127.0.0.1:${APP_PORT}/health" || exit 1
+    CMD if [ -n "$TLS_CERT_FILE" ]; then wget --no-check-certificate -q -O /dev/null "https://127.0.0.1:${APP_PORT}/health"; else wget -q -O /dev/null "http://127.0.0.1:${APP_PORT}/health"; fi
 
 ENTRYPOINT ["/app/server"]
