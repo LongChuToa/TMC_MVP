@@ -19,6 +19,8 @@ type Config struct {
 	DBPassword     string
 	DBName         string
 	JWTSecret      string
+	PIIEncryptionKey string
+	PIIIndexKey string
 	AllowedOrigins []string
 }
 
@@ -34,6 +36,8 @@ func LoadConfig() *Config {
 		DBPassword:     getEnv("DB_PASSWORD", "tmc-dev-password"),
 		DBName:         getEnv("DB_NAME", "tmc"),
 		JWTSecret:      getEnv("JWT_SECRET_KEY", "secret-key-at-local-development"),
+		PIIEncryptionKey: getEnv("PII_ENCRYPTION_KEY", ""),
+		PIIIndexKey: getEnv("PII_INDEX_KEY", ""),
 		AllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
 	}
 }

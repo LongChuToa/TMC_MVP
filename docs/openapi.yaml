@@ -20,8 +20,14 @@ info:
       signed with Ed25519. The QR validity period is 30 seconds.
     - The exact canonical byte representation signed by the PWA and verified
       by the Validator must be specified consistently by those components.
-    - Fields containing PII are omitted unless the caller has
-      `employee:read_pii`.
+    - Work email, phone and national ID are omitted without employee:read_pii
+      for the employee factory. Full name belongs to the scoped directory.
+    - Request IDs are UUIDs and are generated when omitted.
+    - Refresh/logout retain optional Origin validation and require the signed
+      CSRF cookie/header proof when a correctly formatted refresh cookie is present.
+    - User Management implements Authentication, Employees, Employee Audit,
+      Administration - Roles, Administration - Accounts and Internal - Employees.
+      QR, device enrollment and Edge operations remain separate implementation work.
   contact:
     name: M1 API
   license:
@@ -85,9 +91,17 @@ paths:
             schema:
               $ref: '#/components/schemas/LoginRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '200':
           description: Login successful; refresh token is set as a cookie.
           headers:
+            X-CSRF-Token:
+              $ref: '#/components/headers/CSRFToken'
             Set-Cookie:
               $ref: '#/components/headers/RefreshTokenCookie'
             X-Request-Id:
@@ -108,7 +122,7 @@ paths:
                 error:
                   code: ACCOUNT_LOCKED
                   message: Account is temporarily locked.
-                  request_id: req-123
+                  request_id: 11111111-0000-4000-8000-000000000001
 
   /api/v1/auth/refresh:
     post:
@@ -119,17 +133,26 @@ paths:
         revokes the presented token, and issues a replacement refresh token
         together with a new access token. Reuse of a rotated token is treated
         as token theft/reuse and causes the associated token family to be
-        revoked. The request must validate Origin and apply CSRF protection.
+        revoked. Origin is optional but must match the allowlist when supplied.
+        A correctly formatted refresh cookie requires the signed CSRF cookie/header proof.
       operationId: refreshSession
       security:
         - RefreshTokenCookie: []
       parameters:
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CSRFToken'
+        - $ref: '#/components/parameters/CSRFCookie'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Tokens rotated successfully.
           headers:
+            X-CSRF-Token:
+              $ref: '#/components/headers/CSRFToken'
             Set-Cookie:
               $ref: '#/components/headers/RefreshTokenCookie'
             X-Request-Id:
@@ -160,19 +183,24 @@ paths:
         refresh-token cookie. An already-issued access token remains valid
         until its 15-minute expiry; ordinary logout does not require a JWT
         blacklist in the MVP. The request must validate Origin and apply
-        CSRF protection.
+        CSRF protection. A missing or unknown refresh session is an idempotent no-op.
+        Origin remains optional; when supplied it must match the allowlist.
       operationId: logout
       security:
         - RefreshTokenCookie: []
       parameters:
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CSRFToken'
+        - $ref: '#/components/parameters/CSRFCookie'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '204':
           description: Session revoked and refresh-token cookie cleared.
           headers:
             Set-Cookie:
-              description: Clears the refresh_token cookie.
+              description: Clears refresh_token at Path=/api/v1/auth and csrf_token at Path=/ with separate Set-Cookie headers.
               schema:
                 type: string
                 example: refresh_token=; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0
@@ -191,10 +219,7 @@ paths:
     post:
       tags: [Employees]
       summary: Create an employee
-      description: |
-        Creates the employee, associated account and `EMPLOYEE` role in one
-        transaction. The detailed employee creation fields are not specified
-        in the API draft and must be aligned with the implementation.
+      description: "Requires employee:create for the selected factory. Creates the employee, account, global EMPLOYEE grant, audit and outbox entries in one transaction. Initial employee and account status is ACTIVE. National ID is encrypted and blind-indexed; passwords use Argon2id."
       operationId: createEmployee
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -206,9 +231,19 @@ paths:
             schema:
               $ref: '#/components/schemas/EmployeeCreateRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '201':
           description: Employee created.
           headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
             Location:
               description: URI of the created employee resource.
               schema:
@@ -226,17 +261,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '409':
-          description: Employee code, work email or national ID already exists.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error:
-                  code: DUPLICATE_EMPLOYEE
-                  message: Employee already exists.
-                  request_id: req-123
-
+          $ref: '#/components/responses/EmployeeCreateConflict'
     get:
       tags: [Employees]
       summary: Search employees
@@ -249,28 +274,37 @@ paths:
         - name: factory
           in: query
           required: false
-          description: Factory code filter.
+          allowEmptyValue: true
+          description: Factory code filter; omitted or empty means no factory filter.
           schema:
             type: string
+            maxLength: 8
+            pattern: '^([A-Z]{2,8})?$'
           example: BD
         - name: status
           in: query
           required: false
+          description: Employee status filter; omitted or empty means no status filter.
+          allowEmptyValue: true
           schema:
             $ref: '#/components/schemas/EmployeeStatus'
         - name: q
           in: query
           required: false
-          description: Search term.
+          description: Literal search term matched against employee code and full name.
           schema:
             type: string
+            maxLength: 256
           example: cuong
         - name: cursor
           in: query
           required: false
-          description: Opaque keyset pagination cursor.
+          description: Last employee_code from the preceding page. Omitted or empty starts at the first page.
+          allowEmptyValue: true
           schema:
             type: string
+            maxLength: 20
+            pattern: '^(TMC-[A-Z]{2}-[0-9]{4,6})?$'
           example: TMC-BD-0400
         - name: limit
           in: query
@@ -281,6 +315,14 @@ paths:
             maximum: 100
             default: 50
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Employee page.
           headers:
@@ -308,6 +350,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Employee found.
           headers:
@@ -327,10 +375,7 @@ paths:
     patch:
       tags: [Employees]
       summary: Update an employee profile
-      description: |
-        Updates employee profile fields. `If-Match` is required. A stale
-        version returns 409 VERSION_CONFLICT. The detailed mutable fields
-        are not enumerated in the API draft.
+      description: "Requires employee:update for the employee factory and a quoted If-Match version. Omitted profile fields are preserved and null clears nullable fields. A stale version, duplicate value or update of a terminated employee returns 409. Mutable fields are defined by EmployeeUpdateRequest."
       operationId: updateEmployee
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -342,6 +387,10 @@ paths:
             schema:
               $ref: '#/components/schemas/EmployeeUpdateRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '200':
           description: Employee updated.
           headers:
@@ -360,8 +409,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          $ref: '#/components/responses/VersionConflict'
-
+          $ref: '#/components/responses/EmployeeWriteConflict'
   /api/v1/employees/{id}/status:
     post:
       tags: [Employees]
@@ -383,6 +431,12 @@ paths:
             schema:
               $ref: '#/components/schemas/ChangeEmployeeStatusRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '200':
           description: Employee status changed.
           headers:
@@ -407,8 +461,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          $ref: '#/components/responses/VersionConflict'
-
+          $ref: '#/components/responses/EmployeeStateConflict'
   /api/v1/employees/{id}/audit:
     get:
       tags: [Employee Audit]
@@ -431,6 +484,12 @@ paths:
             maximum: 100
             default: 50
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Audit history page. Audit entry fields should be aligned with the audit schema.
           headers:
@@ -504,7 +563,7 @@ paths:
                 error:
                   code: EMPLOYEE_NOT_ACTIVE
                   message: Employee is not active.
-                  request_id: req-123
+                  request_id: 11111111-0000-4000-8000-000000000001
         '409':
           description: Device is already bound to another employee.
           content:
@@ -515,7 +574,7 @@ paths:
                 error:
                   code: DEVICE_ALREADY_BOUND
                   message: This phone is registered to another employee. Contact HR.
-                  request_id: req-123
+                  request_id: 11111111-0000-4000-8000-000000000001
 
   /api/v1/me/qr-credential:
     get:
@@ -620,7 +679,7 @@ paths:
                 error:
                   code: TOO_MANY_TOKENS
                   message: The maximum number of emergency tokens has been reached.
-                  request_id: req-123
+                  request_id: 11111111-0000-4000-8000-000000000001
 
   /api/v1/devices/{id}:
     delete:
@@ -669,6 +728,7 @@ paths:
     post:
       tags: [Administration - Roles]
       summary: Grant a role to an account
+      description: Requires role:assign for both the target employee factory and the requested grant scope. Omitted/null factory_code requests a global grant and requires global role:assign. Disabled accounts and terminated employees cannot receive grants.
       operationId: grantAccountRole
       parameters:
         - $ref: '#/components/parameters/AccountId'
@@ -681,6 +741,12 @@ paths:
             schema:
               $ref: '#/components/schemas/GrantRoleRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '201':
           description: Role granted.
           headers:
@@ -697,16 +763,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
-          description: The role is already actively granted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error:
-                  code: ROLE_ALREADY_GRANTED
-                  message: Role is already granted.
-                  request_id: req-123
+          $ref: '#/components/responses/RoleGrantConflict'
 
   /api/v1/accounts/{id}/roles/{grantId}:
     delete:
@@ -719,6 +776,12 @@ paths:
         - $ref: '#/components/parameters/RoleGrantId'
         - $ref: '#/components/parameters/RequestId'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '204':
           description: Role grant revoked.
           headers:
@@ -733,13 +796,23 @@ paths:
     post:
       tags: [Administration - Accounts]
       summary: Unlock an account
-      description: Sets account status to ACTIVE and resets the failed-login counter to 0.
+      description: "Requires account:manage for the target employee factory. Sets account status ACTIVE, clears locked_until and resets failed_login_count. DISABLED accounts and terminated employees return 409; unlock does not reactivate them."
       operationId: unlockAccount
       parameters:
         - $ref: '#/components/parameters/AccountId'
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '409':
+          $ref: '#/components/responses/AccountStateConflict'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '204':
           description: Account unlocked.
           headers:
@@ -770,6 +843,12 @@ paths:
           example: TMC-BD-0412
         - $ref: '#/components/parameters/RequestId'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Employee access status.
           headers:
@@ -801,6 +880,12 @@ paths:
         - $ref: '#/components/parameters/EmployeeId'
         - $ref: '#/components/parameters/RequestId'
       responses:
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '200':
           description: Basic employee information without PII.
           headers:
@@ -950,9 +1035,11 @@ components:
       name: X-Request-Id
       in: header
       required: false
-      description: Correlation ID stored in `audit_log.request_id`.
+      description: UUID correlation ID stored unchanged in audit_log.request_id; generated when omitted. A supplied invalid or repeated value returns 400.
       schema:
         type: string
+        format: uuid
+      example: 11111111-0000-4000-8000-000000000001
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -965,22 +1052,44 @@ components:
       schema:
         type: string
         minLength: 1
+        maxLength: 100
     IfMatch:
       name: If-Match
       in: header
       required: true
-      description: Expected resource version from the ETag returned by GET.
+      description: Expected resource version from ETag, quoted positive integer up to 2147483647. Weak tags, lists and wildcard are rejected.
       schema:
         type: string
+        maxLength: 12
+        pattern: '^"[1-9][0-9]{0,9}"$'
       example: '"1"'
     Origin:
       name: Origin
       in: header
       required: false
-      description: Origin header validated by refresh/logout endpoints.
+      description: Optional Origin. When present it must exactly match an allowed origin; a valid CSRF proof is still required for a usable refresh cookie.
       schema:
         type: string
         format: uri
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: Required when presenting a correctly formatted refresh cookie. Must match csrf_token and the server signature bound to that refresh token. Login/refresh return the current value in the response header.
+      schema:
+        type: string
+        minLength: 43
+        maxLength: 43
+        pattern: '^[A-Za-z0-9_-]{43}$'
+    CSRFCookie:
+      name: csrf_token
+      in: cookie
+      required: false
+      description: Secure, SameSite=Lax, Path=/ signed CSRF cookie issued by login/refresh.
+      schema:
+        type: string
+        minLength: 43
+        maxLength: 43
     EmployeeId:
       name: id
       in: path
@@ -1015,29 +1124,86 @@ components:
       name: grantId
       in: path
       required: true
-      description: Role grant identifier.
+      description: Role grant UUID.
       schema:
         type: string
+        format: uuid
 
   headers:
     RequestId:
-      description: Request correlation ID.
+      description: Request correlation UUID.
       schema:
         type: string
+        format: uuid
     ETag:
       description: Current resource version, quoted.
       schema:
         type: string
       example: '"2"'
+    CSRFToken:
+      description: Signed CSRF value bound to the new refresh token; retain for subsequent refresh/logout requests.
+      schema:
+        type: string
+        minLength: 43
+        maxLength: 43
     RefreshTokenCookie:
       description: |
-        Rotating refresh token cookie. The raw refresh token is not returned
-        in the JSON response.
+        A Secure, HttpOnly refresh_token cookie is set with Path=/api/v1/auth and SameSite=Lax.
+        A second Secure csrf_token cookie is set with Path=/ and SameSite=Lax.
+        The raw refresh token is never returned in JSON.
       schema:
         type: string
       example: refresh_token=opaque-token; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=604800
 
   responses:
+    UnauthorizedError:
+      description: "Invalid credentials, access token, or unusable account."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: "Database, cryptographic configuration or encrypted data is unavailable."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    IdempotencyConflict:
+      description: "Idempotency key was used for a different operation, target, body or If-Match version."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    EmployeeCreateConflict:
+      description: "Employee code, case-insensitive work email, national-ID blind index, HR external ID or case-insensitive username already exists."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    EmployeeWriteConflict:
+      description: "Stale version, duplicate employee profile value, terminated employee, or concurrent update."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    EmployeeStateConflict:
+      description: "Stale version, disallowed lifecycle transition, or concurrent update."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RoleGrantConflict:
+      description: "Role is already actively granted, the target account is disabled, the employee is terminated, or a concurrent update occurred."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    AccountStateConflict:
+      description: "Disabled accounts and terminated employees cannot be unlocked; concurrent updates may also require retry."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     ValidationError:
       description: Request validation failed.
       content:
@@ -1048,9 +1214,9 @@ components:
             error:
               code: VALIDATION_FAILED
               message: Request validation failed.
-              request_id: req-123
+              request_id: 11111111-0000-4000-8000-000000000001
     ForbiddenError:
-      description: Caller does not have the required effective permission.
+      description: Effective permission, request-origin validation, or required verified mTLS is missing.
       content:
         application/json:
           schema:
@@ -1059,7 +1225,7 @@ components:
             error:
               code: FORBIDDEN
               message: Insufficient permission.
-              request_id: req-123
+              request_id: 11111111-0000-4000-8000-000000000001
     NotFoundError:
       description: Requested resource was not found.
       content:
@@ -1070,7 +1236,7 @@ components:
             error:
               code: NOT_FOUND
               message: Resource not found.
-              request_id: req-123
+              request_id: 11111111-0000-4000-8000-000000000001
     VersionConflict:
       description: |
         The supplied If-Match version is stale. The resource was not updated.
@@ -1082,7 +1248,7 @@ components:
             error:
               code: VERSION_CONFLICT
               message: Resource version does not match.
-              request_id: req-123
+              request_id: 11111111-0000-4000-8000-000000000001
 
   schemas:
     ErrorResponse:
@@ -1102,34 +1268,42 @@ components:
               example: This phone is registered to another employee. Contact HR.
             request_id:
               type: string
-              description: Correlation ID, when available.
+              format: uuid
+              description: Correlation UUID, when available.
 
     LoginRequest:
-      type: object
-      required: [username, password]
+      type: "object"
+      required: ["username", "password"]
       properties:
         username:
-          type: string
-          example: employee001
+          type: "string"
+          maxLength: 64
+          minLength: 1
+          pattern: "\\S"
         password:
-          type: string
-          format: password
-          example: password
+          type: "string"
+          maxLength: 1024
+          minLength: 1
+          pattern: "\\S"
+          format: "password"
+          writeOnly: true
+      additionalProperties: true
 
     TokenResponse:
-      type: object
-      required: [access_token, token_type, expires_in]
+      type: "object"
+      required: ["access_token", "token_type", "expires_in"]
       properties:
         access_token:
-          type: string
-          description: Short-lived JWT access token.
+          type: "string"
+          description: "JWT access token; subject is account_id. Effective permissions are read from the database."
         token_type:
-          type: string
-          enum: [Bearer]
+          type: "string"
+          enum: ["Bearer"]
         expires_in:
-          type: integer
-          description: Access token lifetime in seconds.
-          example: 900
+          type: "integer"
+          enum: [900]
+          description: "15 minutes in seconds."
+      additionalProperties: false
 
     EmployeeStatus:
       type: string
@@ -1141,65 +1315,188 @@ components:
       enum: [ACTIVE, ON_LEAVE, SUSPENDED, TERMINATED]
 
     Employee:
-      type: object
-      description: |
-        Employee representation. The draft does not enumerate the complete
-        employee response fields. PII properties are omitted unless the
-        caller has `employee:read_pii`.
+      type: "object"
+      description: "Scoped directory profile. Full name is directory personal data and is also present in the trusted internal basic projection. Phone, email and national ID are omitted without employee:read_pii for this factory. Nullable profile values are omitted when absent."
+      required: ["employee_id", "employee_code", "factory_code", "full_name", "hired_on", "status", "version"]
       properties:
+        account_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+          description: "Included in the create result to support account administration."
         employee_id:
-          type: string
-          format: uuid
+          type: "string"
+          maxLength: 36
+          format: "uuid"
         employee_code:
-          type: string
+          type: "string"
+          maxLength: 20
+          pattern: "^TMC-[A-Z]{2}-[0-9]{4,6}$"
         factory_code:
-          type: string
+          type: "string"
+          maxLength: 8
+          pattern: "^[A-Z]{2,8}$"
         full_name:
-          type: string
+          type: "string"
+          maxLength: 150
+          minLength: 1
+          pattern: "\\S"
         department:
-          type: string
+          type: "string"
+          maxLength: 100
+          nullable: true
         job_title:
-          type: string
+          type: "string"
+          maxLength: 100
+          nullable: true
         shift_code:
-          type: string
+          type: "string"
+          maxLength: 20
+          nullable: true
         hired_on:
-          type: string
-          format: date
+          type: "string"
+          format: "date"
         terminated_on:
-          type: string
-          format: date
+          type: "string"
+          format: "date"
+          nullable: true
         status:
-          $ref: '#/components/schemas/EmployeeStatus'
+          $ref: "#/components/schemas/EmployeeStatus"
         phone_number:
-          type: string
-          description: PII; omitted without employee:read_pii.
+          type: "string"
+          maxLength: 20
+          nullable: true
+          description: "Omitted without scoped employee:read_pii."
         work_email:
-          type: string
-          format: email
-          description: PII; omitted without employee:read_pii.
+          type: "string"
+          maxLength: 254
+          nullable: true
+          format: "email"
+          description: "Omitted without scoped employee:read_pii."
         national_id:
-          type: string
-          description: PII; omitted without employee:read_pii.
+          type: "string"
+          maxLength: 256
+          nullable: true
+          description: "Decrypted only for scoped employee:read_pii."
         version:
-          type: integer
-          description: Resource version represented by the ETag response header.
-      additionalProperties: true
+          type: "integer"
+          format: "int32"
+          minimum: 1
+          description: "Represented by the quoted ETag response header."
+      additionalProperties: false
 
     EmployeeCreateRequest:
-      type: object
-      description: |
-        Employee creation payload. The source draft does not specify its
-        complete field list. Define required fields and validation constraints
-        from the employee schema and implementation before production use.
+      type: "object"
+      description: "Creates an ACTIVE employee, ACTIVE account and global EMPLOYEE grant atomically. Required fields follow the existing DTO and use case. Supplied unknown properties are ignored for persistence but remain part of the idempotency fingerprint. Strings cannot contain NUL."
+      required: ["employee_code", "factory_code", "full_name", "hired_on", "username", "password"]
+      properties:
+        employee_code:
+          type: "string"
+          maxLength: 20
+          pattern: "^TMC-[A-Z]{2}-[0-9]{4,6}$"
+        factory_code:
+          type: "string"
+          maxLength: 8
+          pattern: "^[A-Z]{2,8}$"
+          description: "Must match the two-letter factory segment of employee_code."
+        full_name:
+          type: "string"
+          maxLength: 150
+          minLength: 1
+          pattern: "\\S"
+        hired_on:
+          type: "string"
+          format: "date"
+        username:
+          type: "string"
+          maxLength: 64
+          minLength: 1
+          pattern: "\\S"
+          description: "Unique without regard to case. Not trimmed by the server."
+        password:
+          type: "string"
+          maxLength: 1024
+          minLength: 1
+          pattern: "\\S"
+          format: "password"
+          writeOnly: true
+        work_email:
+          type: "string"
+          maxLength: 254
+          nullable: true
+          format: "email"
+          minLength: 1
+        phone_number:
+          type: "string"
+          maxLength: 20
+          nullable: true
+        national_id:
+          type: "string"
+          maxLength: 256
+          nullable: true
+          writeOnly: true
+          description: "Encrypted with AES-256-GCM and indexed with HMAC-SHA256."
+        department:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        job_title:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        shift_code:
+          type: "string"
+          maxLength: 20
+          nullable: true
+        hr_external_id:
+          type: "string"
+          maxLength: 50
+          nullable: true
       additionalProperties: true
 
     EmployeeUpdateRequest:
-      type: object
-      description: |
-        Partial employee profile update. The source draft does not enumerate
-        mutable fields. Define the allowed properties from the service contract.
+      type: "object"
+      description: "Partial profile update. Omitted fields are preserved; null clears nullable fields. full_name cannot be null. Employee code, factory, hire date and lifecycle status cannot be changed through this operation. Strings cannot contain NUL."
       minProperties: 1
-      additionalProperties: true
+      properties:
+        full_name:
+          type: "string"
+          maxLength: 150
+          minLength: 1
+          pattern: "\\S"
+        work_email:
+          type: "string"
+          maxLength: 254
+          nullable: true
+          format: "email"
+          minLength: 1
+        phone_number:
+          type: "string"
+          maxLength: 20
+          nullable: true
+        national_id:
+          type: "string"
+          maxLength: 256
+          nullable: true
+          writeOnly: true
+          description: "Encrypted with AES-256-GCM and indexed with HMAC-SHA256."
+        department:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        job_title:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        shift_code:
+          type: "string"
+          maxLength: 20
+          nullable: true
+        hr_external_id:
+          type: "string"
+          maxLength: 50
+          nullable: true
+      additionalProperties: false
 
     EmployeePage:
       type: object
@@ -1215,50 +1512,132 @@ components:
           description: Cursor for the next page; null or omitted when there is no next page.
 
     ChangeEmployeeStatusRequest:
-      type: object
-      required: [status, reason]
+      type: "object"
+      required: ["status", "reason"]
+      description: "TERMINATED is final. SUSPENDED may transition only to ACTIVE or TERMINATED. terminated_on must not precede the employee hire date. Reason is bounded by the existing 255-character device/credential columns; it is never truncated."
       properties:
         status:
-          $ref: '#/components/schemas/EmployeeStatus'
+          $ref: "#/components/schemas/EmployeeStatus"
         reason:
-          type: string
+          type: "string"
+          maxLength: 255
+          minLength: 1
+          pattern: "\\S"
         terminated_on:
-          type: string
-          format: date
+          type: "string"
+          format: "date"
           nullable: true
+      oneOf:
+        -
+          required: ["terminated_on"]
+          properties:
+            status:
+              type: "string"
+              enum: ["TERMINATED"]
+            terminated_on:
+              type: "string"
+              format: "date"
+        -
+          properties:
+            status:
+              type: "string"
+              enum: ["ACTIVE", "ON_LEAVE", "SUSPENDED"]
+            terminated_on:
+              type: "string"
+              nullable: true
+              enum: [null]
+      additionalProperties: true
 
     ChangeEmployeeStatusResponse:
-      type: object
-      required: [employee_id, status, revoked]
+      type: "object"
+      required: ["employee_id", "status", "revoked"]
       properties:
         employee_id:
-          type: string
-          format: uuid
+          type: "string"
+          maxLength: 36
+          format: "uuid"
         status:
-          $ref: '#/components/schemas/EmployeeStatus'
+          $ref: "#/components/schemas/EmployeeStatus"
         revoked:
-          type: object
+          type: "object"
+          description: "Counts are omitted when zero, matching the current DTO."
           properties:
             qr_credentials:
-              type: integer
+              type: "integer"
+              minimum: 0
             emergency_tokens:
-              type: integer
+              type: "integer"
+              minimum: 0
+          additionalProperties: false
+      additionalProperties: false
 
     AuditPage:
-      type: object
-      description: |
-        Audit history page. Audit entry properties are not specified in this
-        API draft and must be aligned with the audit_log projection.
+      type: "object"
+      required: ["items", "next_cursor"]
+      description: "Employee and related account/device/key/token audit history. Ordered by occurred_at and audit_id descending. The caller must have audit:read for the current employee; historical rows are additionally restricted to their recorded factory scope."
       properties:
         items:
-          type: array
+          type: "array"
           items:
-            type: object
-            additionalProperties: true
+            $ref: "#/components/schemas/AuditEntry"
         next_cursor:
-          type: string
+          type: "string"
           nullable: true
-      additionalProperties: true
+          description: "Opaque base64url keyset cursor, or null when the page is final."
+      additionalProperties: false
+
+    AuditEntry:
+      type: "object"
+      required: ["audit_id", "occurred_at", "action", "entity_type", "entity_id"]
+      properties:
+        audit_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+        occurred_at:
+          type: "string"
+          format: "date-time"
+        actor_account_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+          nullable: true
+        actor_role:
+          type: "string"
+          maxLength: 40
+          nullable: true
+        action:
+          type: "string"
+          maxLength: 64
+          pattern: "^[A-Z_]+\\.[A-Z_]+$"
+        entity_type:
+          type: "string"
+          maxLength: 40
+        entity_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+        factory_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+          nullable: true
+        request_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+          nullable: true
+        changes:
+          type: "object"
+          nullable: true
+          additionalProperties: true
+          description: "New audit entries mask PII values."
+        reason:
+          type: "string"
+          maxLength: 500
+          nullable: true
+      additionalProperties: false
+
 
     DevicePlatform:
       type: string
@@ -1360,54 +1739,110 @@ components:
       additionalProperties: true
 
     GrantRoleRequest:
-      type: object
-      required: [role_code]
+      type: "object"
+      required: ["role_code"]
       properties:
         role_code:
-          type: string
+          type: "string"
+          maxLength: 40
+          pattern: "^[A-Z][A-Z_]{1,39}$"
         factory_code:
-          type: string
+          type: "string"
+          maxLength: 8
           nullable: true
+          pattern: "^[A-Z]{2,8}$"
+          description: "Omitted/null is a global grant and requires global role:assign."
       additionalProperties: false
 
     RoleGrant:
-      type: object
+      type: "object"
+      required: ["grant_id", "account_id", "role_code", "granted_at"]
       properties:
         grant_id:
-          type: string
+          type: "string"
+          maxLength: 36
+          format: "uuid"
         account_id:
-          type: string
-          format: uuid
+          type: "string"
+          maxLength: 36
+          format: "uuid"
         role_code:
-          type: string
+          type: "string"
+          maxLength: 40
+          pattern: "^[A-Z][A-Z_]{1,39}$"
         factory_code:
-          type: string
+          type: "string"
+          maxLength: 8
           nullable: true
+          pattern: "^[A-Z]{2,8}$"
         granted_at:
-          type: string
-          format: date-time
-      additionalProperties: true
+          type: "string"
+          format: "date-time"
+      additionalProperties: false
 
     EmployeeAccessStatus:
-      type: object
-      required: [employee_code, factory_code, employee_status, may_enter]
+      type: "object"
+      required: ["employee_code", "factory_code", "employee_status", "may_enter"]
       properties:
         employee_code:
-          type: string
+          type: "string"
+          maxLength: 20
+          pattern: "^TMC-[A-Z]{2}-[0-9]{4,6}$"
         factory_code:
-          type: string
+          type: "string"
+          maxLength: 8
+          pattern: "^[A-Z]{2,8}$"
         employee_status:
-          $ref: '#/components/schemas/EmployeeStatus'
+          $ref: "#/components/schemas/EmployeeStatus"
         active_key_id:
-          type: string
+          type: "string"
+          maxLength: 32
           nullable: true
+          description: "Eligible ACTIVE key on an ACTIVE device with an unexpired not_after; omitted if none."
         may_enter:
-          type: boolean
+          type: "boolean"
+          description: "True only for an ACTIVE employee with an eligible credential/device pair."
+      additionalProperties: false
 
     EmployeeBasic:
-      type: object
-      description: Basic employee projection from v_employee_basic; no PII.
-      additionalProperties: true
+      type: "object"
+      description: "The existing v_employee_basic projection for verified mTLS clients. Contains directory full_name, but no email, phone, national ID or HR external ID."
+      required: ["employee_id", "employee_code", "full_name", "factory_code", "department", "job_title", "shift_code", "status", "version"]
+      properties:
+        employee_id:
+          type: "string"
+          maxLength: 36
+          format: "uuid"
+        employee_code:
+          type: "string"
+          maxLength: 20
+          pattern: "^TMC-[A-Z]{2}-[0-9]{4,6}$"
+        full_name:
+          type: "string"
+          maxLength: 150
+        factory_code:
+          type: "string"
+          maxLength: 8
+          pattern: "^[A-Z]{2,8}$"
+        department:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        job_title:
+          type: "string"
+          maxLength: 100
+          nullable: true
+        shift_code:
+          type: "string"
+          maxLength: 20
+          nullable: true
+        status:
+          $ref: "#/components/schemas/EmployeeStatus"
+        version:
+          type: "integer"
+          format: "int32"
+          minimum: 1
+      additionalProperties: false
 
     EdgeSnapshot:
       type: object

@@ -17,7 +17,8 @@ backend/db/
 │   ├── V001__create_user_qr_schema.sql   schema, enums, 14 tables, indexes, comments
 │   ├── V002__reference_data.sql          factories, 6 roles, 15 permissions, matrix (idempotent)
 │   ├── V003__interface_views.sql         6 views = the only things other modules may read
-│   └── V004__db_roles_and_grants.sql     least-privilege DB roles
+│   ├── V004__db_roles_and_grants.sql     least-privilege DB roles
+│   └── V005__align_credential_device_views.sql shared credential/device eligibility
 ├── seed/sample_data.sql                10 employees covering every status/edge case (dev/test only)
 ├── queries/repository_queries.sql      parameterised SQL per use case UC-01..UC-21
 ├── tests/verify.sql                    expected results + statements that MUST fail
@@ -42,7 +43,7 @@ From the `backend/db/` folder:
 The script does the following:
 
 1. Starts the `tmc-pg` container and waits until it is healthy.
-2. Applies V001–V004 and the seed, and stops at the first error.
+2. Applies V001–V005 and the legacy SQL fixture, and stops at the first error.
 3. Runs `tests/verify.sql`.
 
 The same steps by hand:
@@ -54,6 +55,7 @@ for f in migrations/V001__create_user_qr_schema.sql \
          migrations/V002__reference_data.sql \
          migrations/V003__interface_views.sql \
          migrations/V004__db_roles_and_grants.sql \
+         migrations/V005__align_credential_device_views.sql \
          seed/sample_data.sql; do
   echo ">> $f"
   docker exec -i tmc-pg psql -U postgres -d tmc -v ON_ERROR_STOP=1 -q -f "/work/$f" || break
@@ -76,7 +78,7 @@ GUI clients (DBeaver, pgAdmin, DataGrip) connect with `postgresql://postgres:pos
 
 ## 4. What a successful run looks like
 
-`tests/verify.sql` has three parts. Run it with `-e` so that each error appears under its statement.
+`tests/verify.sql` has three parts. Run it with `-e` so that each error appears under its statement. Its exact counts describe the legacy SQL fixture, before running the application seed below. Application seeding changes audit/outbox counts, versions and session states.
 
 | Part | Expect |
 |---|---|
@@ -86,7 +88,27 @@ GUI clients (DBeaver, pgAdmin, DataGrip) connect with `postgresql://postgres:pos
 
 If a B statement **succeeds**, a rule is missing. Run `scripts/reset_dev.sql` afterwards, because a passing B statement leaves test data behind.
 
-Last verified on **2026-11-26** with `postgres:16`: every Part A result matched, all 15 B statements failed with the expected constraint, and all C results were as expected.
+The V001–V004 SQL fixture was last verified on **2026-11-26** with `postgres:16`: every Part A result matched, all 15 B statements failed with the expected constraint, and all C results were as expected. V005 and the application seed have not been executed or tested in this change.
+
+### Application seed with real adapters
+
+The SQL fixture deliberately contains placeholder password hashes and synthetic national-ID ciphertext. To prepare usable User Management accounts, use the separate command in `backend/cmd/seed-users` after migrations V001–V005 have been applied. It also works with a migrated database containing only the V002 reference data, without loading `sample_data.sql`.
+
+Before invoking the command, supply the existing database connection settings (`DATABASE_URL` or `DB_*`) and `PII_ENCRYPTION_KEY` / `PII_INDEX_KEY` from the environment or the existing `backend/.env` mechanism. Each PII key must be a base64-encoded 32-byte value, and the two keys must differ. Supply `SEED_PASSWORD` externally: 12–1024 characters, with no built-in default. It is used for the ten development accounts and is never printed. The seed does not generate keys or require a JWT; API login later requires a valid `JWT_SECRET_KEY` of at least 32 bytes. Keep using the existing `.env.example` for configuration names.
+
+When explicitly requested, invoke from `backend/`:
+
+```bash
+go run ./cmd/seed-users
+```
+
+The command composes the existing PostgreSQL UnitOfWork, Argon2id password adapter, AES-GCM national-ID adapter with HMAC blind index, UUID adapter and clock. The use case depends only on application ports and domain types. Fixture values belong to the command; there is no SQL or framework dependency in the use case.
+
+It prepares the same ten employee codes/usernames as the SQL fixture, with global EMPLOYEE grants and the listed administrative/scoped roles. The ON_LEAVE account is LOCKED for 15 minutes with five failures; SUSPENDED retains its existing permission mechanism; TERMINATED remains DISABLED with grants, sessions, devices, credentials and emergency tokens revoked. Synthetic national-ID values for the two fixture identities are encrypted with the real adapter. Employee/account IDs are preserved when matching existing fixture rows; new identities receive application-generated UUIDs. A conflicting employee factory, HR identity, hire date or account username aborts the transaction instead of replacing an unrelated identity. An existing TERMINATED employee is never rewritten or reactivated.
+
+Each invocation resets fixture passwords, re-encrypts mutable fixture national IDs, updates mutable profile/account versions and revokes old refresh sessions. Live matching role grants are reused; historical revoked grants are retained. All writes, masked audit entries and outbox events commit in one transaction or roll back together. This is repeatable fixture preparation, not a no-op on subsequent runs.
+
+The command does not migrate the database, start a server, create devices/QR keypairs, or seed the remaining QR/Edge scenarios. Use the legacy SQL fixture for those database-only scenarios. The command is not wired into API startup or `setup.sh` and has not been run as part of this change.
 
 ## 5. Application users
 
@@ -122,7 +144,7 @@ postgresql://m1_service:<pwd>@localhost:5432/tmc?options=-csearch_path%3Duser_qr
 
 ## 7. Adding a migration
 
-* Name it `V005__short_description.sql`. Never edit a migration that has already been applied anywhere.
+* Name the next migration `V006__short_description.sql`. Never edit a migration that has already been applied anywhere.
 * Keep migrations forward-only. PostgreSQL has no `CREATE TYPE IF NOT EXISTS`, so each file runs exactly once.
 * For a real deployment, use a migration tool that records which versions ran. Flyway already matches the `V001__…` naming; golang-migrate also works.
 

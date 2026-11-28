@@ -7,6 +7,9 @@
 --   b0000000-...-0000000000NN  emergency token
 -- Byte values (public keys, hashes) are synthetic: decode(repeat('8 hex',8),'hex')
 -- yields exactly 32 bytes. Password hashes are placeholders, not real Argon2id.
+-- For usable User Management passwords and national-ID ciphertext, explicitly
+-- invoke backend/cmd/seed-users after migrations; see backend/db/README.md.
+-- That command uses real adapters and does not seed QR/device scenarios.
 --
 -- Scenario covered:
 --   01 Admin, 02 HR, 03 Executive, 04 Supervisor (BD), 05 Guard (BD)

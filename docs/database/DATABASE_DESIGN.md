@@ -294,7 +294,11 @@ Primary key `(account_id, idempotency_key)`, so keys from different users never 
 | `v_account_effective_permissions` | Authorization middleware | (account, permission, scope) for usable accounts only | password data |
 
 `may_enter` is defined once, in the database:
-`employee.status = 'ACTIVE' AND an ACTIVE key exists AND key.not_after > now()`.
+`employee.status = 'ACTIVE' AND an ACTIVE key exists AND key.not_after > now() AND its device.status = 'ACTIVE'`.
+From V005, `v_access_status` and `v_edge_qr_verification` both read
+`v_usable_qr_credentials`, which applies the same credential status, expiration,
+device status and employee/device ownership checks. ON_LEAVE keys remain in the
+eligible-key projection; the employee status still makes `may_enter` false.
 The Edge applies the same rule to its local copy.
 
 ---
@@ -372,8 +376,10 @@ There is no device fingerprint in the token. Used nonces are stored by the Edge 
 
 | Data | Where | Protection |
 |---|---|---|
-| Full name, phone, e‑mail | `employees` (Cloud) | Shown only with `employee:read_pii`. Not in any Edge or module view. |
-| National ID (CCCD) | `employees` | AES‑256‑GCM ciphertext and an HMAC blind index. The key is in KMS, not in the DB. |
+| Full name | `employees` (Cloud) | Personal data available in the scoped employee directory with `employee:read` and in `v_employee_basic` for trusted internal consumers. Never sent to the Edge. |
+| Phone, e‑mail | `employees` (Cloud) | Returned only with `employee:read_pii` for the employee's factory. Absent from module and Edge views. |
+| National ID (CCCD) | `employees` | AES‑256‑GCM ciphertext and a separate HMAC‑SHA256 blind index. Returned only with scoped `employee:read_pii`; absent from module/Edge views. Keys are supplied externally, never stored in the DB; the current adapter accepts environment-provided keys and does not implement KMS integration. |
+| HR external ID | `employees` (Cloud) | HR mapping retained in Cloud storage; absent from the current employee response DTO and module/Edge views. |
 | Device fingerprint (optional) | `devices` | SHA‑256 only; never sent to the Edge. |
 | Refresh tokens | `refresh_tokens` | SHA‑256 only; the raw value lives only in the HttpOnly cookie. |
 | Password | `user_accounts` | Argon2id, enforced by a CHECK. |

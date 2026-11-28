@@ -28,5 +28,10 @@ func main() {
 		}
 	}()
 
+	if err := configureUserManagement(server); err != nil {
+		log.Error().Err(err).Msg("Failed to configure User Management")
+		return
+	}
+
 	server.ApiService.Start()
 }

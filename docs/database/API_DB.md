@@ -2,6 +2,8 @@
 
 This brief covers the REST API that the M1 service exposes on top of the `user_qr` schema. Every endpoint maps to a use case (UC‑xx) in `backend/db/queries/repository_queries.sql`.
 
+The implemented User Management scope contains 14 operations: Authentication, Employees, Employee Audit, Administration - Roles, Administration - Accounts and Internal - Employees. Device/QR/Edge operations below remain contracts for separate implementation. The detailed request/response contract is [OpenAPI](../openapi.yaml).
+
 ## Conventions
 
 | Item | Rule |
@@ -10,9 +12,11 @@ This brief covers the REST API that the M1 service exposes on top of the `user_q
 | Auth | `Authorization: Bearer <JWT>`. The JWT `sub` is the `account_id`. Each request is checked with UC‑12 against `v_account_effective_permissions`. |
 | Concurrency | `GET` returns `ETag: "<version>"`. `PATCH` and status changes require `If-Match`; a stale version returns **409**. |
 | Idempotency | `POST` requests accept `Idempotency-Key`. The service derives the new row UUIDs from it and stores the response for 24 h in `idempotency_keys` (UC‑21). A retry gets the stored response; the same key with a different body gets **422**. |
-| Tracing | `X-Request-Id`, stored in `audit_log.request_id`. |
+| Tracing | `X-Request-Id` is a UUID, returned in the response and stored unchanged in `audit_log.request_id` when an audit entry is written. Omitted IDs are generated. A malformed, empty or repeated supplied header returns 400 with a newly generated correlation UUID. |
 | Errors | `{"error": {"code": "DEVICE_ALREADY_BOUND", "message": "...", "request_id": "..."}}` |
 | PII | Fields such as `phone_number`, `work_email` and `national_id` appear only for callers with `employee:read_pii`; otherwise they are omitted. |
+| Directory | `full_name` is available through scoped `employee:read` and the trusted internal `v_employee_basic` projection; it is absent from Edge views. See DATABASE_DESIGN §7.1. |
+| Session CSRF | Origin is optional and must match `CORS_ALLOWED_ORIGINS` exactly when supplied. A 43-character refresh cookie requires matching `X-CSRF-Token` and `csrf_token` values signed by the server and bound to the refresh token. Login/refresh issue the proof in a Secure cookie and response header. Missing refresh cookies result in 401 on refresh and an idempotent 204 on logout. |
 
 ## Endpoints
 
@@ -20,11 +24,11 @@ This brief covers the REST API that the M1 service exposes on top of the `user_q
 
 | Method & path | Permission | UC | Notes |
 |---|---|---|---|
-| `POST /api/v1/employees` | `employee:create` | 01 | Creates the employee, the account and the `EMPLOYEE` role in one transaction. Returns 201 with `Location`. |
+| `POST /api/v1/employees` | `employee:create` | 01 | Requires employee_code, factory_code, full_name, hired_on, username and password. Creates ACTIVE employee/account and a global `EMPLOYEE` grant in one transaction. Returns 201 with `Location` and `ETag`. |
 | `GET /api/v1/employees?factory=BD&status=ACTIVE&q=cuong&cursor=TMC-BD-0400&limit=50` | `employee:read` (scoped) | 02 | Keyset pagination; the response includes `next_cursor`. |
 | `GET /api/v1/employees/{id}` | `employee:read` / `employee:read_pii` | 03 | PII only with `read_pii`. Includes `ETag`. |
-| `PATCH /api/v1/employees/{id}` | `employee:update` | 04 | `If-Match` required. |
-| `POST /api/v1/employees/{id}/status` | `employee:change_status` | 05 | Body `{status, reason, terminated_on?}`. Applies the cascades in DATABASE_DESIGN §6.2. |
+| `PATCH /api/v1/employees/{id}` | `employee:update` | 04 | `If-Match` required. Only full_name, work_email, phone_number, national_id, department, job_title, shift_code and hr_external_id are mutable. Omitted fields are preserved; null clears nullable fields. Rejects unknown fields and updates to TERMINATED employees. |
+| `POST /api/v1/employees/{id}/status` | `employee:change_status` | 05 | Body `{status, reason, terminated_on?}`. Reason is required, max 255 characters. terminated_on is required only for TERMINATED and cannot precede hired_on. Applies the cascades in DATABASE_DESIGN §6.2. |
 | `GET /api/v1/employees/{id}/audit?cursor=&limit=` | `audit:read` | 17 | |
 
 ### Phone and QR (self-service from the Employee PWA)
@@ -44,7 +48,7 @@ This brief covers the REST API that the M1 service exposes on top of the `user_q
 | `POST /api/v1/qr-credentials/{id}/revoke` | `qr:revoke` | 08 | |
 | `POST /api/v1/accounts/{id}/roles` | `role:assign` | 13 | Body `{role_code, factory_code?}`. |
 | `DELETE /api/v1/accounts/{id}/roles/{grantId}` | `role:assign` | 13 | Sets `revoked_at`. |
-| `POST /api/v1/accounts/{id}/unlock` | `account:manage` | — | Sets `status=ACTIVE`, counter 0. |
+| `POST /api/v1/accounts/{id}/unlock` | `account:manage` | — | Sets `status=ACTIVE`, counter 0. DISABLED accounts and TERMINATED employees return 409. |
 | `POST /api/v1/auth/login` | public | 11 | Returns a 15-min JWT and sets a 7-day refresh-token cookie. Lockout after 5 failures for 15 minutes. |
 | `POST /api/v1/auth/refresh` | public (cookie) | 18 | Rotates the refresh token. An already-used token revokes the whole family. |
 | `POST /api/v1/auth/logout` | public (cookie) | 19 | Revokes the token family and clears the cookie. |
@@ -54,10 +58,14 @@ This brief covers the REST API that the M1 service exposes on top of the `user_q
 | Method & path | Caller | UC | Returns |
 |---|---|---|---|
 | `GET /internal/v1/employees/{code}/access-status` | M2 Gate, guard dashboard | 14 | `{employee_code, factory_code, employee_status, active_key_id, may_enter}` |
-| `GET /internal/v1/employees/{id}` | M3, M4 | — | Row of `v_employee_basic` (no PII) |
+| `GET /internal/v1/employees/{id}` | M3, M4 | — | Row of `v_employee_basic`: directory full_name, no phone/email/national ID/HR external ID |
 | `GET /internal/v1/edge/{factory}/snapshot` | Edge Sync Agent | 15 | All verification keys and emergency-token hashes for that factory, plus `as_of` |
 | `GET /internal/v1/edge/{factory}/events?after={feed_seq}` | Edge Sync Agent | 20 | Published events for the factory, ordered by `feed_seq` (at-least-once delivery). 410 if the cursor is older than 30 days. |
 | `POST /internal/v1/edge/{factory}/emergency-token-usage` | Edge Sync Agent | 10 | Body `[{token_hash, used_at}]`. Idempotent. |
+
+V005 makes `v_access_status` and `v_edge_qr_verification` share `v_usable_qr_credentials`: credential ACTIVE and unexpired, corresponding device ACTIVE and owned by the same employee. `may_enter` additionally requires employee ACTIVE. The helper is internal to M1; external view columns and grants stay compatible.
+
+The existing HTTP transport is unchanged. Internal endpoint middleware still requires a client certificate in a transport-verified TLS chain; plain HTTP receives 403. No forwarded certificate header is trusted. SUSPENDED accounts still receive no effective business permissions from `v_account_effective_permissions`; this change does not implement an appeal portal.
 
 ## Examples
 
@@ -126,6 +134,7 @@ GET /internal/v1/edge/LA/events?after=3
 | HTTP | Code | DB cause |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | CHECK violation (23514), e.g. `ck_employees_code` |
+| 401 | `UNAUTHORIZED` | Invalid login credentials, missing/invalid Bearer token, or unusable account |
 | 403 | `FORBIDDEN` | UC‑12 returned false |
 | 403 | `EMPLOYEE_NOT_ACTIVE` | UC‑06 status guard returned 0 rows |
 | 404 | `NOT_FOUND` | 0 rows |
@@ -135,10 +144,15 @@ GET /internal/v1/edge/LA/events?after=3
 | 401 | `SESSION_EXPIRED` | UC‑18: refresh token not found, expired, or revoked (reuse also revokes the family) |
 | 410 | `CURSOR_EXPIRED` | UC‑20: `after` is older than the oldest kept `feed_seq` |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | UC‑21: same key, different `request_hash` |
-| 409 | `DUPLICATE_EMPLOYEE` | 23505 on `uq_employees_code`, `uq_employees_work_email`, `uq_employees_national_id` |
+| 409 | `DUPLICATE_EMPLOYEE` | 23505 on `uq_employees_code`, `uq_employees_work_email`, `uq_employees_national_id`, `uq_employees_hr_external` |
+| 409 | `DUPLICATE_USERNAME` | 23505 on the case-insensitive username index |
+| 409 | `INVALID_ACCOUNT_STATE` | Role grant/unlock for a DISABLED account or TERMINATED employee |
+| 409 | `INVALID_STATUS_TRANSITION` | Invalid lifecycle transition or profile update of a TERMINATED employee |
+| 409 | `CONCURRENT_UPDATE` | Serialization failure, deadlock or lock conflict |
 | 423 | `ACCOUNT_LOCKED` | `status = LOCKED AND locked_until > now()` |
 | 429 | `TOO_MANY_TOKENS` | UC‑09 limit of 5 |
 | 503 | `DB_UNAVAILABLE` | Database connection failed or timed out |
+| 503 | `PII_CONFIGURATION_ERROR`, `PII_DATA_UNAVAILABLE`, `IDEMPOTENCY_DATA_UNAVAILABLE` | Missing/invalid cryptographic configuration or unreadable encrypted personal data/stored response |
 
 ## Repository interfaces (SOLID view of the code that runs this SQL)
 
@@ -157,4 +171,4 @@ EdgeFeedReader            eventsAfter(factory, feedSeq, limit)
 UnitOfWork                run(tx -> ...) in one transaction
 ```
 
-The services (`EmployeeService`, `DeviceEnrollmentService`, `QrCredentialService`, `AuthorizationService`) depend on these interfaces, not on SQL. The PostgreSQL implementations live in one adapter package, so changing the database, or using an in-memory fake in unit tests, does not touch any service.
+The implemented User Management services live in `backend/internal/usecase/usermanagement/{employees,accounts,authentication,internalemployee,seeding}` and depend on application ports and domain types. Their PostgreSQL implementations live in `backend/internal/infra/postgres/usermanagement/repository`; command/HTTP composition supplies concrete adapters. The separate `backend/cmd/seed-users` command uses the same UnitOfWork and security adapters without introducing SQL or framework dependencies into the use case. Device enrollment, QR and Edge services listed conceptually above remain separate implementation work.
