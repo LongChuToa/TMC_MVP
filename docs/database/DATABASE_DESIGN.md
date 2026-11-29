@@ -247,7 +247,7 @@ One account per employee (`UNIQUE(employee_id)`). `password_hash` must be an Arg
 | `algorithm` | enum, currently only `ED25519` | Open for extension (§10). |
 | `public_key` | UNIQUE, exactly 32 bytes for Ed25519 | Verification key. The private key is a non-extractable Web Crypto key in the PWA (IndexedDB). It is **not** hardware-backed: clearing site data deletes it, and the employee registers again. |
 | `token_ttl_seconds` | default 30, CHECK 30–60 | The MVP uses a fixed 30 s. The CHECK leaves room for M5 to configure up to 60 s later. |
-| `not_after` | > `issued_at` | Forces periodic key rotation (180 days by default). |
+| `not_after` | > `issued_at` | MVP credential lifetime is exactly 90 days (90 × 24 hours), independent of the QR payload's 30-second TTL. |
 | `replaces_credential_id` | UNIQUE FK to self | Rotation chain new → old. Each key is replaced at most once. |
 | *index* `uq_qr_credentials_one_active` | partial unique (employee_id) WHERE ACTIVE | Exactly one valid key per employee. |
 
@@ -360,13 +360,15 @@ sequenceDiagram
     P->>P: payload = version, employee_id, key_id, issued_at, expires_at, nonce + Ed25519 signature, every 30 s
     P->>K: show QR
     K->>E: token
-    E->>E: find public key by key_id, verify signature over the original bytes, not expired, nonce unused (Edge store 120 s), employee ACTIVE
+    E->>E: find public key by key_id, verify contract signing bytes, not expired, nonce unused (Edge store 120 s), employee ACTIVE
     E-->>K: open / deny (< 300 ms, no Cloud call)
 ```
 
 **QR payload** (`DynamicQrPayload` in `openapi.yaml`, produced by the PWA, never stored):
 `{"version":1,"employee_id":"<uuid>","key_id":"k-BD0412-01","issued_at":1795743490,"expires_at":1795743520,"nonce":"<128-bit base64url>","signature":"<base64url Ed25519>"}`.
 There is no device fingerprint in the token. Used nonces are stored by the Edge validator (decision D2-A), not in M1.
+
+The diagram describes downstream integration. This MVP implements user and QR management plus data interfaces; QR validation and nonce storage are outside this module. [QR_CONTRACT.md](../QR_CONTRACT.md) defines the exact signing bytes, base64 encodings, 30-second payload TTL, 90-day credential lifetime and downstream nonce contract. [qr-v1-vector.json](../contracts/qr-v1-vector.json) provides a reproducible signed example.
 
 ---
 
@@ -492,7 +494,7 @@ PostgreSQL 16 supports logical replication, so the report's original plan (publi
 | employees | ~1 500 | by code; by factory + status | UNIQUE code; `ix_employees_factory_status` |
 | user_accounts | ~1 500 | login by username | UNIQUE `lower(username)` |
 | devices | ~2 000 | active phone of an employee | partial unique indexes |
-| qr_credentials | ~3 000 (rotation every 180 days) | by `kid` (Edge); active key of an employee | UNIQUE `key_id`; partial unique on active |
+| qr_credentials | ~6 000 (rotation every 90 days) | by `kid` (Edge); active key of an employee | UNIQUE `key_id`; partial unique on active |
 | emergency_tokens | < 20 000 | by hash | UNIQUE `token_hash` |
 | audit_log | ~50 000 | by entity, actor or time | 3 indexes |
 | outbox_events | < 5 000 live (purged after 30 days) | pending rows; feed by `feed_seq` | partial `ix_outbox_events_pending`; UNIQUE `feed_seq` |

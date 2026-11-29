@@ -1,6 +1,7 @@
 .git
 .env
 .env.*
+integration/.env
 db
 docs
 bin

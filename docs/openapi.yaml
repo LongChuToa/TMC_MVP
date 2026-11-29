@@ -18,8 +18,10 @@ info:
       and have a 7-day lifetime with rotation.
     - Dynamic QR payloads are generated locally by the Employee PWA and are
       signed with Ed25519. The QR validity period is 30 seconds.
-    - The exact canonical byte representation signed by the PWA and verified
-      by the Validator must be specified consistently by those components.
+    - QR signing bytes, encoding, nonce and lifetime rules are specified in
+      docs/QR_CONTRACT.md, with an interoperability fixture in
+      docs/contracts/qr-v1-vector.json. QR validation and replay storage belong
+      to the downstream validator and are outside this module's MVP.
     - Work email, phone and national ID are omitted without employee:read_pii
       for the employee factory. Full name belongs to the scoped directory.
     - Request IDs are UUIDs and are generated when omitted.
@@ -31,17 +33,32 @@ info:
       most 72 hours and never outlive their credential. At most five are live.
     - Configure TLS_CERT_FILE, TLS_KEY_FILE and TLS_CLIENT_CA_FILE together
       for an HTTPS listener that verifies client certificates on internal routes.
+    - For the local Swagger workflow, see docs/SWAGGER_FLOW.md. Log in as
+      HR_STAFF for employee lifecycle operations, SYS_ADMIN for accounts/roles,
+      and the employee for /me operations. Copy access_token into Authorize
+      without the Bearer prefix after each identity switch.
   contact:
     name: M1 API
   license:
     name: Proprietary
 
 servers:
+  - url: http://localhost:{port}
+    description: Local Swagger integration (5100) or standalone backend (5000); Bearer API demo only
+    variables:
+      port:
+        default: '5100'
+        description: Host port of the local backend
+  - url: http://127.0.0.1:{port}
+    description: Local loopback API
+    variables:
+      port:
+        default: '5100'
   - url: https://{host}
     description: Deployment host
     variables:
       host:
-        default: example.com
+        default: localhost:5000
         description: Replace with the deployed API host.
 
 tags:
@@ -244,6 +261,15 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '201':
           description: Employee created.
+          links:
+            ReadCreatedEmployee:
+              operationId: getEmployee
+              parameters:
+                id: '$response.body#/employee_id'
+            GrantCreatedAccountRole:
+              operationId: grantAccountRole
+              parameters:
+                id: '$response.body#/account_id'
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -531,11 +557,10 @@ paths:
             schema:
               $ref: '#/components/schemas/RegisterDeviceRequest'
             example:
-              fingerprint_hash: 8Gqgr...base64-of-32-bytes
               platform: WEB_PWA
-              model: Chrome on Android
+              model: Swagger credential demo
               app_version: 1.4.0
-              public_key: mwbA3psGwN6b...base64-of-32-bytes
+              public_key: A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
       responses:
         '201':
           description: Device registered and QR credential created.
@@ -1296,6 +1321,9 @@ components:
 
     LoginRequest:
       type: "object"
+      example:
+        username: binh.tran
+        password: COPY_SEED_PASSWORD_FROM_LOCAL_ENV
       required: ["username", "password"]
       properties:
         username:
@@ -1410,6 +1438,15 @@ components:
 
     EmployeeCreateRequest:
       type: "object"
+      example:
+        employee_code: TMC-BD-900001
+        factory_code: BD
+        full_name: Swagger Employee A
+        hired_on: '2020-01-01'
+        username: swagger.employee.a
+        password: REPLACE_WITH_A_DEVELOPMENT_PASSWORD
+        department: Production
+        shift_code: SHIFT_A
       description: "Creates an ACTIVE employee, ACTIVE account and global EMPLOYEE grant atomically. Required fields follow the existing DTO and use case. Supplied unknown properties are ignored for persistence but remain part of the idempotency fingerprint. Strings cannot contain NUL."
       required: ["employee_code", "factory_code", "full_name", "hired_on", "username", "password"]
       properties:
@@ -1479,6 +1516,9 @@ components:
 
     EmployeeUpdateRequest:
       type: "object"
+      example:
+        department: Production
+        shift_code: SHIFT_A
       description: "Partial profile update. Omitted fields are preserved; null clears nullable fields. full_name cannot be null. Employee code, factory, hire date and lifecycle status cannot be changed through this operation. Strings cannot contain NUL."
       minProperties: 1
       properties:
@@ -1763,6 +1803,9 @@ components:
 
     GrantRoleRequest:
       type: "object"
+      example:
+        role_code: SUPERVISOR
+        factory_code: BD
       required: ["role_code"]
       properties:
         role_code:
@@ -1948,11 +1991,13 @@ components:
       description: |
         QR payload generated locally by the Employee PWA. Refreshed every
         30 seconds and signed with the Ed25519 private key associated with
-        key_id. The exact signed byte representation must be canonicalized
-        consistently by the PWA and Validator. The Validator verifies the
-        original signed bytes and must not parse and re-serialize JSON
-        differently before signature verification. A successfully used nonce
-        must be persisted and rejected if presented again.
+        key_id. docs/QR_CONTRACT.md defines the exact UTF-8 signing bytes:
+        compact JSON without signature, in the field order employee_id,
+        expires_at, issued_at, key_id, nonce, version. Both consumers must
+        reconstruct these exact bytes rather than use arbitrary JSON ordering.
+        The downstream validator owns signature/time/binding checks and
+        atomic nonce claims retained for 120 seconds; these operations are
+        outside this module's MVP. No QR validation route is exposed by M1.
       required: [version, employee_id, key_id, issued_at, expires_at, nonce, signature]
       properties:
         version:
@@ -1963,18 +2008,25 @@ components:
           format: uuid
         key_id:
           type: string
+          pattern: '^[A-Za-z0-9_-]{8,32}$'
         issued_at:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 9007199254740991
           description: Unix timestamp in seconds.
         expires_at:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 9007199254740991
           description: Unix timestamp in seconds; 30 seconds after issuance.
         nonce:
           type: string
-          description: Fresh 128-bit random value for each QR payload.
+          pattern: '^[A-Za-z0-9_-]{21}[AQgw]$'
+          description: Fresh 128-bit random value; canonical unpadded base64url encoding (22 characters).
         signature:
           type: string
-          description: Base64url-encoded Ed25519 signature over the defined payload data.
+          pattern: '^[A-Za-z0-9_-]{85}[AQgw]$'
+          description: Ed25519 signature over the defined signing bytes; canonical unpadded base64url encoding (86 characters).
       additionalProperties: false

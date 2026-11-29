@@ -69,6 +69,7 @@ Internal endpoint middleware requires a client certificate in a transport-verifi
 
 ## QR and Edge implementation
 
+- This MVP covers user and QR credential management and downstream data interfaces. It does not implement QR validation or consumed-nonce storage. The shared signing, nonce and lifetime contract is specified in [QR_CONTRACT.md](../QR_CONTRACT.md), with a signed fixture in [qr-v1-vector.json](../contracts/qr-v1-vector.json).
 - The `usermanagement/qr` and `usermanagement/edgesync` use cases share the existing model, port, transaction, permission, audit and encrypted replay workflows. HTTP adapters live in `handler/qr` and `handler/edgesync`; PostgreSQL adapters remain in the existing repository package.
 - Device enrollment, replacement, rotation, emergency issuance and administrative revocation serialize on the employee row, alongside suspension/termination. An ACTIVE employee is required for self-service mutations; ON_LEAVE may still read existing usable credential metadata. Each employee has at most one ACTIVE device and credential.
 - Public keys and optional fingerprints are canonical standard-base64 encodings of exactly 32 bytes. Enrollment creates a 90-day credential with fixed QR TTL 30 seconds. Rotation accepts an expired ACTIVE credential if its device remains ACTIVE, revokes the old key's emergency tokens and registers a fresh public key. The PWA creates and retains the private key.

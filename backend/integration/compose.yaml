@@ -1,0 +1,72 @@
+name: tmc-qr-integration
+
+x-app-env: &app-env
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: tmc
+  DB_USER: postgres
+  DB_PASSWORD: ${INTEGRATION_DB_PASSWORD:?Run prepare.ps1 first}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Run prepare.ps1 first}
+  PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?Run prepare.ps1 first}
+  PII_INDEX_KEY: ${PII_INDEX_KEY:?Run prepare.ps1 first}
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: tmc
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${INTEGRATION_DB_PASSWORD:?Run prepare.ps1 first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tmc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seed:
+    build:
+      context: ..
+      dockerfile: integration/seed.Dockerfile
+    environment:
+      <<: *app-env
+      SEED_PASSWORD: ${SEED_PASSWORD:?Run prepare.ps1 first}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      <<: *app-env
+      APP_PORT: "5000"
+      GIN_MODE: release
+      CORS_ALLOWED_ORIGINS: http://localhost:${SWAGGER_PORT:-8080},http://127.0.0.1:${SWAGGER_PORT:-8080}
+    ports:
+      - "127.0.0.1:${INTEGRATION_API_PORT:-5100}:5000"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  swagger:
+    image: docker.swagger.io/swaggerapi/swagger-ui:v5.33.0
+    environment:
+      SWAGGER_JSON: /spec/openapi.yaml
+      VALIDATOR_URL: none
+      PERSIST_AUTHORIZATION: "false"
+      DEEP_LINKING: "true"
+      WITH_CREDENTIALS: "true"
+    ports:
+      - "127.0.0.1:${SWAGGER_PORT:-8080}:8080"
+    volumes:
+      - ../../docs/openapi.yaml:/spec/openapi.yaml:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
