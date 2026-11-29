@@ -196,8 +196,13 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 
 	pathA, pathB := "/api/v1/employees/"+idA, "/api/v1/employees/"+idB
 	hr.call(t, "GET", "/api/v1/employees?factory=BD&limit=10", nil, 200)
-	patch := map[string]string{"department": "Integration"}
-	hr.call(t, "PATCH", pathA, patch, 200, map[string]string{"If-Match": a.header.Get("ETag")})
+	patch := map[string]string{"department": "Integration", "work_email": usernameA + "@example.test", "phone_number": "+84900000000", "national_id": unique(t)}
+	updated := hr.call(t, "PATCH", pathA, patch, 200, map[string]string{"If-Match": a.header.Get("ETag")})
+	for _, name := range []string{"work_email", "phone_number", "national_id"} {
+		if field(t, updated, name) != patch[name] {
+			t.Fatal("HR response did not preserve authorized PII")
+		}
+	}
 	hr.call(t, "PATCH", pathA, patch, 409, map[string]string{"If-Match": a.header.Get("ETag")})
 	employeeA.call(t, "GET", pathA, nil, 403)
 	grantHeaders := map[string]string{"Idempotency-Key": unique(t)}
@@ -207,7 +212,12 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 	if field(t, grant, "grant_id") != field(t, grantReplay, "grant_id") {
 		t.Fatal("Role replay changed grant")
 	}
-	employeeA.call(t, "GET", pathA, nil, 200)
+	directory := employeeA.call(t, "GET", pathA, nil, 200)
+	for _, name := range []string{"work_email", "phone_number", "national_id"} {
+		if _, exposed := directory.data[name]; exposed {
+			t.Fatal("Directory permission exposed PII")
+		}
+	}
 	employeeA.call(t, "GET", pathB, nil, 403)
 	admin.call(t, "DELETE", "/api/v1/accounts/"+accountA+"/roles/"+field(t, grant, "grant_id"), nil, 204)
 	employeeA.call(t, "GET", pathA, nil, 403)

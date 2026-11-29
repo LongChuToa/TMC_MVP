@@ -6,17 +6,14 @@ import (
 	"os"
 	"time"
 
+	"github.com/joho/godotenv"
+
 	"TMC_MVP/internal/config"
 	"TMC_MVP/internal/infra/clock"
 	"TMC_MVP/internal/infra/identifier"
 	"TMC_MVP/internal/infra/postgres"
-	userpostgres "TMC_MVP/internal/infra/postgres/usermanagement"
-	"TMC_MVP/internal/infra/security/password"
-	"TMC_MVP/internal/infra/security/personaldata"
-	"TMC_MVP/internal/usecase/usermanagement/policy"
-	"TMC_MVP/internal/usecase/usermanagement/seeding"
-
-	"github.com/joho/godotenv"
+	"TMC_MVP/internal/infra/security"
+	"TMC_MVP/internal/usecase"
 )
 
 func main() {
@@ -30,11 +27,11 @@ func run() error {
 	// Environment variables take precedence; a local .env is optional.
 	_ = godotenv.Load()
 	seedPassword := os.Getenv("SEED_PASSWORD")
-	if !policy.Text(seedPassword, 1024, true) || len([]rune(seedPassword)) < 12 {
+	if !usecase.Text(seedPassword, 1024, true) || len([]rune(seedPassword)) < 12 {
 		return fmt.Errorf("SEED_PASSWORD must contain 12 to 1024 characters")
 	}
 	cfg := config.LoadConfig()
-	protector := personaldata.New(cfg.PIIEncryptionKey, cfg.PIIIndexKey)
+	protector := security.NewPersonalData(cfg.PIIEncryptionKey, cfg.PIIIndexKey)
 	// Check key configuration before connecting or attempting a write.
 	if _, _, err := protector.Encrypt("seed-configuration-check"); err != nil {
 		return err
@@ -48,16 +45,16 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	transactions, err := userpostgres.NewUnitOfWork(db)
+	transactions, err := postgres.NewUnitOfWork(db)
 	if err != nil {
 		return err
 	}
-	service := seeding.New(seeding.Dependencies{
+	service := usecase.NewSeedService(usecase.SeedDependencies{
 		Transactions: transactions,
-		Passwords: password.Argon2id{},
-		NationalIDs: protector,
-		IDs: identifier.UUID{},
-		Clock: clock.System{},
+		Passwords:    security.Argon2id{},
+		NationalIDs:  protector,
+		IDs:          identifier.UUID{},
+		Clock:        clock.System{},
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

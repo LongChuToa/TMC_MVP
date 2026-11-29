@@ -88,7 +88,15 @@ From the repository root:
 powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1
 ```
 
-This calls the actual API and PostgreSQL, checks Swagger CORS preflight, HR/admin RBAC and factory scope, employee creation/replay, stale updates, role grant/revoke/replay, account unlock, device binding uniqueness, metadata, rotation/replay, emergency issuance/replay, revocation and employee lifecycle/audit. It creates two fresh employees and terminates them on a successful run; rows and audit remain for inspection. It does not print credentials or token bodies. Failed runs may leave development employees for investigation.
+This calls the actual API and PostgreSQL, checks Swagger CORS preflight, HR/admin RBAC and factory scope, employee creation/replay, stale updates, role grant/revoke/replay, account unlock, device binding uniqueness, metadata, rotation/replay, emergency issuance/replay, revocation and employee lifecycle/audit. Public boundary checks also cover authentication on every protected public route, malformed input and account lockout/unlock. These tests create fresh employees and terminate them after successful checks; rows and audit remain for inspection. They do not print credentials or token bodies. Failed runs may leave development employees for investigation.
+
+To build/start the isolated stack and test all **25 registered endpoints**, including HTTPS refresh/logout and the five mTLS internal routes:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/full-test.ps1
+```
+
+This reuses `integration/.env` (or creates it when absent), reruns development seeding, and runs `go test ./... -count=1 -v` against real PostgreSQL. It creates a temporary CA, server and client certificate, with a separate HTTPS API on port 5101 (`-TlsPort` changes it). Clients verify the server certificate against that CA. Checks include Secure/HttpOnly/SameSite cookies, CSRF rejection, refresh rotation/reuse, logout, internal certificate requirements, snapshot/feed factory isolation, emergency usage/replay and direct credential revocation. The HTTPS container and certificate files are removed afterwards; the HTTP API and database remain running. The shorter `test.ps1` command skips HTTPS/mTLS tests unless their environment is supplied.
 
 `go test ./...` without `TMC_INTEGRATION_URL` skips this external integration flow. To use another isolated development API, set `TMC_INTEGRATION_URL`, `SEED_PASSWORD` and optionally `TMC_SWAGGER_ORIGIN` and run `go test ./integration/qr -count=1 -v` from `backend/`.
 

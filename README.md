@@ -81,6 +81,26 @@ The backend is a Go/Gin modular monolith that exposes REST APIs for employees, a
 
 Code is organized into domain, use case, API delivery and infrastructure layers under `backend/internal/`. `backend/cmd/server/` starts the API and Edge event relay; `backend/cmd/seed-users/` prepares development accounts.
 
+```text
+backend/internal/
+  config/                    environment configuration
+  delivery/api/
+    dto/                     public JSON contracts
+    handler/                 one handler file per feature
+    middleware/              Bearer, CORS, CSRF, mTLS and request context
+    request/, response/      shared HTTP parsing and error handling
+  domain/                    entities and repository contracts
+  usecase/                   feature services, models, ports and shared workflows
+  infra/
+    postgres/                database connection, transaction and SQL adapters
+    security/                password, JWT, opaque token and encryption adapters
+    clock/, identifier/      time and UUID adapters
+```
+
+Google Wire constructs the server's services, handlers and shared dependencies from `backend/cmd/server/wire.go`. `providers.go` supplies configured security adapters and registers the HTTP routes/TLS listener; `relay.go` runs the Edge publisher. To regenerate the checked-in `wire_gen.go` after changing constructors, run `go generate ./cmd/server` from `backend/`. GORM remains the database connection adapter; repositories execute SQL within the same `database/sql` transaction. Domain entities and HTTP DTOs keep separate contracts.
+
+Run all API integration checks, including HTTPS sessions and internal mTLS, with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/full-test.ps1` from the repository root. The runner builds the current source and prepares the isolated development database.
+
 The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads, and an external validator handles verification and nonce replay checks.
 
 ### Database
