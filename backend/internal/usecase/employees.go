@@ -39,6 +39,21 @@ func NewEmployeeService(d EmployeeDependencies) *EmployeeService {
 	}
 }
 
+func (s *EmployeeService) GetSelf(ctx context.Context, accountID string) (result EmployeeProfile, err error) {
+	err = Authorized(ctx, s.transactions, accountID, func(r Repositories, actor Actor) error {
+		e, err := r.Employees.FindByID(ctx, actor.EmployeeID)
+		if err != nil {
+			return err
+		}
+		if err = Require(ctx, r.Grants, actor, "profile:read_self", &e.FactoryID); err != nil {
+			return err
+		}
+		result, err = s.profile(ctx, r, actor, e)
+		return err
+	})
+	return result, err
+}
+
 func (s *EmployeeService) Create(ctx context.Context, accountID string, input CreateEmployee, meta Metadata) (result EmployeeProfile, err error) {
 	if !ValidEmployeeCode(input.EmployeeCode) || !ValidFactoryCode(input.FactoryCode) ||
 		strings.Split(input.EmployeeCode, "-")[1] != input.FactoryCode {

@@ -14,6 +14,7 @@ import (
 )
 
 type EmployeeUseCases interface {
+	GetSelf(context.Context, string) (usecase.EmployeeProfile, error)
 	Create(context.Context, string, usecase.CreateEmployee, usecase.Metadata) (usecase.EmployeeProfile, error)
 	Get(context.Context, string, string) (usecase.EmployeeProfile, error)
 	List(context.Context, string, usecase.EmployeeQuery) (usecase.EmployeePage, error)
@@ -33,6 +34,15 @@ func employeeDTO(p usecase.EmployeeProfile) dto.Employee {
 		FactoryCode: p.FactoryCode, FullName: p.FullName, Department: p.Department, JobTitle: p.JobTitle,
 		ShiftCode: p.ShiftCode, HiredOn: p.HiredOn, TerminatedOn: p.TerminatedOn, Status: dto.EmployeeStatus(p.Status),
 		PhoneNumber: p.PhoneNumber, WorkEmail: p.WorkEmail, NationalID: p.NationalID, Version: &version}
+}
+func (h *EmployeeHandler) GetSelf(c *gin.Context) {
+	result, err := h.useCases.GetSelf(c.Request.Context(), c.GetString("account_id"))
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	c.Header("ETag", response.ETag(result.Version))
+	c.JSON(http.StatusOK, employeeDTO(result))
 }
 func (h *EmployeeHandler) Create(c *gin.Context) {
 	var input dto.EmployeeCreateRequest

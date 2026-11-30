@@ -21,10 +21,11 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ../db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d tmc"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres -d tmc"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   seed:
     build:

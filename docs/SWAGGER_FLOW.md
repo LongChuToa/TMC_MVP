@@ -44,6 +44,10 @@ An exact retry of creation with the same Idempotency-Key and body returns the or
 4. As system admin, execute `DELETE /api/v1/accounts/{id}/roles/{grantId}` to revoke the scoped role. The employee loses those directory permissions immediately.
 5. Execute `POST /api/v1/accounts/{id}/unlock` with no body and a fresh Idempotency-Key. Disabled/terminated accounts cannot be unlocked. Use `GET /api/v1/employees/{id}/audit` as system admin to inspect related changes.
 
+## Employee: view your own profile
+
+Log in as the employee and execute `GET /api/v1/me/profile`. The response contains that employee's profile and its version in `ETag`; it does not require directory access or an employee ID. Phone, work email and national ID remain omitted unless the account also has scoped `employee:read_pii`. ACTIVE and ON_LEAVE employees can read their profile; suspended, terminated or unusable accounts receive 401.
+
 ## Employee: receive QR credential information
 
 1. Log in with the newly created username/password and replace the authorized token. `/me` always refers to this employee.

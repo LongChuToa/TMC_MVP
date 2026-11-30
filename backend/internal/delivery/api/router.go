@@ -25,6 +25,7 @@ type HealthRoutes interface {
 
 // Route registration depends on HTTP capabilities, not concrete handlers.
 type EmployeeRoutes interface {
+	GetSelf(*gin.Context)
 	Create(*gin.Context)
 	List(*gin.Context)
 	Get(*gin.Context)
@@ -98,6 +99,7 @@ func (s *Service) RegisterUserManagement(r UserRoutes) {
 	auth.POST("/logout", r.SessionGuard, r.Sessions.Logout)
 
 	api := s.engine.Group("/api/v1", r.Bearer)
+	api.GET("/me/profile", r.Employees.GetSelf)
 	api.POST("/employees", r.Employees.Create)
 	api.GET("/employees", r.Employees.List)
 	api.GET("/employees/:id", r.Employees.Get)
