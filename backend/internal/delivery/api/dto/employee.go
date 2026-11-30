@@ -2,13 +2,6 @@ package dto
 
 type EmployeeStatus string
 
-const (
-	EmployeeStatusActive     EmployeeStatus = "ACTIVE"
-	EmployeeStatusOnLeave    EmployeeStatus = "ON_LEAVE"
-	EmployeeStatusSuspended  EmployeeStatus = "SUSPENDED"
-	EmployeeStatusTerminated EmployeeStatus = "TERMINATED"
-)
-
 type Employee struct {
 	AccountID    string         `json:"account_id,omitempty"`
 	EmployeeID   string         `json:"employee_id,omitempty"`
@@ -25,18 +18,6 @@ type Employee struct {
 	WorkEmail    *string        `json:"work_email,omitempty"`
 	NationalID   *string        `json:"national_id,omitempty"`
 	Version      *int           `json:"version,omitempty"`
-}
-
-type EmployeeIDParams struct {
-	ID string `uri:"id" binding:"required,uuid"`
-}
-
-type ListEmployeesQuery struct {
-	Factory string          `form:"factory" binding:"omitempty,min=2,max=8"`
-	Status  *EmployeeStatus `form:"status" binding:"omitempty,oneof=ACTIVE ON_LEAVE SUSPENDED TERMINATED"`
-	Query   string          `form:"q" binding:"omitempty,max=256"`
-	Cursor  string          `form:"cursor" binding:"omitempty,max=20"`
-	Limit   int             `form:"limit" binding:"min=1,max=100"`
 }
 
 type EmployeeCreateRequest struct {

@@ -56,6 +56,26 @@ The system follows a modular architecture with a RESTful API and PostgreSQL data
 - **API:** REST, OpenAPI 3.0
 - **Deployment:** Docker, Docker Compose
 
+## Run the backend locally
+
+`backend/.env` is required and must be prepared manually. If it does not exist, create it using `backend/.env.example` as the template and fill all six secrets: POSTGRES_PASSWORD, DB_PASSWORD, JWT_SECRET_KEY, PII_ENCRYPTION_KEY, PII_INDEX_KEY and SEED_PASSWORD. Keep an existing `.env` with its database instead of replacing its credentials or encryption keys.
+
+The application and database admin passwords must differ and contain 12–1024 characters without surrounding whitespace or line breaks. JWT_SECRET_KEY must contain at least 32 random bytes; the two PII keys must be independent base64-encoded 32-byte values. SEED_PASSWORD must contain 12–1024 characters. The managed database uses the fixed internal connection settings shown in the example. No script generates `.env` for this workflow.
+
+Then start the stack from the repository root:
+
+```powershell
+docker compose --env-file backend/.env -f backend/compose.yaml up -d --build --wait
+```
+
+The API is available at [http://localhost:5000](http://localhost:5000), or the APP_PORT in `.env`. The stack creates PostgreSQL and its network, applies V001–V006, and seeds the development accounts. It requires no local Go installation or external database. Missing `.env` stops Compose, even with existing configuration volumes or environment variables; invalid/missing secrets stop initialization. Startup never generates replacement secrets.
+
+Log in as `an.nguyen` (SYS_ADMIN), `binh.tran` (HR_STAFF), or `tmc-bd-0412` (EMPLOYEE), using SEED_PASSWORD from `backend/.env`. Secret values are not printed in startup logs. The API connects as limited role `tmc_app`; init derives separate service files from `.env` so the API does not receive the admin password, and PostgreSQL does not receive JWT/PII keys. PostgreSQL is not published to the host. The default CORS origins are localhost and 127.0.0.1 on port 5173.
+
+Keep `backend/.env` and all four project volumes (`pgdata`, `app-config`, `database-config`, `postgres-config`) together. Every startup validates `.env` against the persisted credentials/keys, applies pending migrations and skips completed initial seeding. Replacing secrets without explicit rotation is rejected. `docker compose --env-file backend/.env -f backend/compose.yaml down` preserves the volumes; adding `-v` resets this stack's data, while `.env` remains on the host. Existing manually prepared databases and the integration stack are separate environments; this command does not import them.
+
+The Compose startup order is configuration → PostgreSQL TCP readiness → migration → initial seed → API. Migration filenames and checksums are recorded in `tmc_bootstrap.migrations`; changing an applied migration stops startup. If initialization fails after the seed transaction commits but before its completion marker is saved, the next attempt can rerun that repeatable development seed. The container healthcheck calls `/health/ready` and detects database outages.
+
 ## Try the API with Swagger
 
 From the repository root with Docker running:

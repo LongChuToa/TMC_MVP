@@ -11,7 +11,6 @@ import (
 
 type Config struct {
 	AppPort          string
-	AppToken         string
 	DatabaseURL      string
 	DBHost           string
 	DBPort           string
@@ -31,7 +30,6 @@ func LoadConfig() *Config {
 
 	return &Config{
 		AppPort:          getEnv("APP_PORT", "5000"),
-		AppToken:         getEnv("APP_TOKEN", ""),
 		DatabaseURL:      strings.TrimSpace(getEnv("DATABASE_URL", "")),
 		DBHost:           getEnv("DB_HOST", "localhost"),
 		DBPort:           getEnv("DB_PORT", "5432"),

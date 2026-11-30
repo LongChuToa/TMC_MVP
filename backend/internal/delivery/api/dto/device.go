@@ -4,8 +4,6 @@ import "time"
 
 type DevicePlatform string
 
-const DevicePlatformWebPWA DevicePlatform = "WEB_PWA"
-
 type RegisterDeviceRequest struct {
 	FingerprintHash *string        `json:"fingerprint_hash,omitempty"`
 	Platform        DevicePlatform `json:"platform" binding:"required,oneof=WEB_PWA"`

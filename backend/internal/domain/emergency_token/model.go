@@ -5,9 +5,8 @@ import "time"
 type Status string
 
 const (
-	StatusIssued  Status = "ISSUED"
-	StatusUsed    Status = "USED"
-	StatusRevoked Status = "REVOKED"
+	StatusIssued Status = "ISSUED"
+	StatusUsed   Status = "USED"
 )
 
 type EmergencyToken struct {

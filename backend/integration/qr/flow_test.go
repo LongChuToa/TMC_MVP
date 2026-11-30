@@ -183,6 +183,7 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 		t.Fatal("Swagger origin is not allowed")
 	}
 	base.call(t, "GET", "/api/v1/me/qr-credential", nil, 401)
+	base.call(t, "GET", "/api/v1/me/profile", nil, 401)
 	admin := login(t, base, "an.nguyen", password)
 	hr := login(t, base, "binh.tran", password)
 	// Existing RBAC intentionally separates system administration and HR.
@@ -192,6 +193,14 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 	accountA := field(t, a, "account_id")
 	employeeA := login(t, base, usernameA, password)
 	employeeB := login(t, base, usernameB, password)
+	selfA := employeeA.call(t, "GET", "/api/v1/me/profile?employee_id="+idB, nil, 200)
+	selfB := employeeB.call(t, "GET", "/api/v1/me/profile", nil, 200)
+	if field(t, selfA, "employee_id") != idA || field(t, selfB, "employee_id") != idB || selfA.header.Get("ETag") != a.header.Get("ETag") {
+		t.Fatal("Self profile identity or version did not match the authenticated employee")
+	}
+	status(t, hr, idB, "ON_LEAVE")
+	employeeB.call(t, "GET", "/api/v1/me/profile", nil, 200)
+	status(t, hr, idB, "ACTIVE")
 	t.Log("Admin/HR login, two employees and idempotent account creation: passed")
 
 	pathA, pathB := "/api/v1/employees/"+idA, "/api/v1/employees/"+idB
@@ -265,6 +274,7 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 	t.Log("Emergency replay, key rotation/replay, reused idempotency key rejection and device revocation/re-enrollment: passed")
 
 	status(t, hr, idA, "SUSPENDED")
+	employeeA.call(t, "GET", "/api/v1/me/profile", nil, 401)
 	employeeA.call(t, "GET", "/api/v1/me/qr-credential", nil, 403)
 	status(t, hr, idA, "ACTIVE")
 	employeeA.call(t, "GET", "/api/v1/me/qr-credential", nil, 404)
@@ -274,6 +284,7 @@ func TestAdminEmployeeQRFlow(t *testing.T) {
 		t.Fatal("Expected QR audit actions are missing")
 	}
 	status(t, hr, idA, "TERMINATED")
+	employeeA.call(t, "GET", "/api/v1/me/profile", nil, 401)
 	employeeA.call(t, "GET", "/api/v1/me/qr-credential", nil, 401)
 	base.call(t, "POST", "/api/v1/auth/login", map[string]string{"username": usernameA, "password": password}, 401)
 	status(t, hr, idB, "TERMINATED")
