@@ -29,10 +29,10 @@ The system follows a modular architecture with a RESTful API and PostgreSQL data
 ### 4. QR Credential Management
 - Register employee devices.
 - Generate and manage dynamic QR credentials.
-- Use Ed25519 digital signatures to verify QR payload authenticity.
+- Register Ed25519 public keys for downstream QR signature verification.
 - Support QR credential revocation.
 - Apply a fixed 30-second QR validity period.
-- Include nonce-based replay detection.
+- Specify the nonce contract for downstream replay detection.
 
 ### 5. Device Management
 - Register and manage employee devices.
@@ -48,10 +48,26 @@ The system follows a modular architecture with a RESTful API and PostgreSQL data
 
 ## Technology Stack
 
-- **Database:** PostgreSQL
-- **API Style:** RESTful API
-- **API Documentation:** OpenAPI
-- **QR Digital Signature:** Ed25519
+- **Backend:** Go 1.26, Gin
+- **Database:** PostgreSQL 16, GORM, pgx
+- **Dependency Injection:** Google Wire
+- **Logging:** Zerolog
+- **Security:** JWT, Argon2id, AES-GCM; Ed25519 public keys for QR
+- **API:** REST, OpenAPI 3.0
+- **Deployment:** Docker, Docker Compose
+
+## Try the API with Swagger
+
+From the repository root with Docker running:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/prepare.ps1
+docker compose --env-file backend/integration/.env -f backend/integration/compose.yaml up -d --build --wait backend swagger
+```
+
+Open [Swagger UI](http://localhost:8080) and use the local API server at `http://localhost:5100`. The isolated environment migrates and seeds its own database. Follow [the admin and employee walkthrough](docs/SWAGGER_FLOW.md) for login, permissions, registration and QR credential metadata. Creating a QR image or implementing a validator is outside this backend workflow.
+
+Run its API integration checks with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1`. Keep the generated, git-ignored `backend/integration/.env` for later starts; preparation is only needed once.
 
 ## Architecture
 
@@ -60,6 +76,12 @@ The module consists of the following components:
 ### Frontend
 
 ### Backend
+
+The backend is a Go/Gin modular monolith that exposes REST APIs for employees, accounts, roles, devices and QR credentials. JWT authentication and factory-scoped RBAC protect business operations; changes, audit records and outbox events are committed together.
+
+Code is organized into domain, use case, API delivery and infrastructure layers under `backend/internal/`. `backend/cmd/server/` starts the API and Edge event relay; `backend/cmd/seed-users/` prepares development accounts.
+
+The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads, and an external validator handles verification and nonce replay checks.
 
 ### Database
 
@@ -72,9 +94,11 @@ PostgreSQL is used as the primary relational database for storing employee infor
 3. The public key is registered with the backend.
 4. The application generates a dynamic QR payload containing the employee identifier, key identifier, timestamps, nonce, and digital signature.
 5. The QR code is presented for verification.
-6. The verification process checks the signature, validity period, and nonce to detect replay attempts.
+6. A downstream validator checks the signature, validity period, and nonce to detect replay attempts; validation is outside this module's MVP.
 
 The QR payload does not contain personal identifiable information (PII).
+
+The shared signing bytes, encoding, nonce and lifetime rules are defined in [the QR contract](docs/QR_CONTRACT.md), with a [signed interoperability fixture](docs/contracts/qr-v1-vector.json).
 
 ## Authentication
 

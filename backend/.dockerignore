@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+integration/.env
+db
+docs
+bin
+build
+dist
+tmp
+**/*.exe
+**/*.log
