@@ -41,7 +41,7 @@ func (u *UnitOfWork) Within(ctx context.Context, fn func(usecase.Repositories) e
 	defer tx.Rollback()
 	r := newRepositories(tx)
 	if err = fn(r); err != nil {
-		return dberror.Translate(err)
+		return err
 	}
 	return dberror.Translate(tx.Commit())
 }

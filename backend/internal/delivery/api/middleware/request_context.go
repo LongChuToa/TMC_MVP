@@ -24,12 +24,7 @@ func RequestContext(ids usecase.IDGenerator) gin.HandlerFunc {
 		if supplied && len(values) == 1 && usecase.ValidUUID(values[0]) {
 			id = values[0]
 		} else {
-			var err error
-			id, err = ids.New()
-			if err != nil {
-				response.Error(c, err)
-				return
-			}
+			id = ids.New()
 		}
 		c.Header("X-Request-Id", id)
 		if supplied && (len(values) != 1 || !usecase.ValidUUID(values[0])) {

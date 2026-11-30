@@ -68,22 +68,10 @@ func (s *EmployeeService) Create(ctx context.Context, accountID string, input Cr
 			return err
 		}
 		err = s.replay.Run(ctx, r.Replays, actor, meta, "employee.create", Created, input, &result, func() error {
-			e.EmployeeID, err = s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "employee")
-			if err != nil {
-				return err
-			}
-			newAccountID, err := s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "account")
-			if err != nil {
-				return err
-			}
-			grantID, err := s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "grant")
-			if err != nil {
-				return err
-			}
-			hash, err := s.passwords.Hash(input.Password)
-			if err != nil {
-				return err
-			}
+			e.EmployeeID = s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "employee")
+			newAccountID := s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "account")
+			grantID := s.ids.ForRequest(accountID, meta.IdempotencyKey, "employee.create", "grant")
+			hash := s.passwords.Hash(input.Password)
 			if input.NationalID != nil {
 				e.NationalIDCiphertext, e.NationalIDHash, err = s.nationalIDs.Encrypt(*input.NationalID)
 				if err != nil {

@@ -8,13 +8,11 @@ import (
 
 type Opaque struct{}
 
-func (s Opaque) New() (string, []byte, error) {
+func (s Opaque) New() (string, []byte) {
 	var data [32]byte
-	if _, err := rand.Read(data[:]); err != nil {
-		return "", nil, err
-	}
+	rand.Read(data[:])
 	raw := base64.RawURLEncoding.EncodeToString(data[:])
-	return raw, s.Hash(raw), nil
+	return raw, s.Hash(raw)
 }
 func (Opaque) Hash(value string) []byte {
 	hash := sha256.Sum256([]byte(value))

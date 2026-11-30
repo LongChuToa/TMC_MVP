@@ -204,15 +204,12 @@ func (s *QRService) self(ctx context.Context, accountID, permission string, acti
 }
 
 func (s *QRService) newCredential(ctx context.Context, r Repositories, e *employee.Employee, deviceID string, publicKey []byte, replaces *string) (*qrcredential.QRCredential, error) {
-	id, err := s.ids.New()
-	if err != nil {
-		return nil, err
-	}
+	id := s.ids.New()
 	now := s.clock.Now()
 	c := &qrcredential.QRCredential{CredentialID: id, KeyID: strings.ReplaceAll(id, "-", ""), EmployeeID: e.EmployeeID, DeviceID: deviceID,
 		Algorithm: qrcredential.AlgorithmEd25519, PublicKey: publicKey, TokenTTLSeconds: qrcredential.TokenTTLSeconds,
 		Status: qrcredential.StatusActive, IssuedAt: now, NotAfter: now.Add(CredentialLifetime), ReplacesCredentialID: replaces}
-	if err = r.Credentials.Create(ctx, c); err != nil {
+	if err := r.Credentials.Create(ctx, c); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -247,10 +244,7 @@ func (s *QRService) Register(ctx context.Context, accountID string, input Regist
 			if err := s.revokeEmployee(ctx, r, actor, meta, e, "Replaced by new device"); err != nil {
 				return err
 			}
-			id, err := s.ids.New()
-			if err != nil {
-				return err
-			}
+			id := s.ids.New()
 			now := s.clock.Now()
 			d := &device.Device{DeviceID: id, EmployeeID: e.EmployeeID, FingerprintHash: fingerprint, Platform: device.PlatformWebPWA,
 				Model: input.Model, AppVersion: input.AppVersion, Status: device.StatusActive, RegisteredAt: now, LastSeenAt: &now}
@@ -368,14 +362,8 @@ func (s *QRService) IssueEmergency(ctx context.Context, accountID string, count 
 			tokens := make([]emergencytoken.EmergencyToken, 0, count)
 			hashes := make([]map[string]any, 0, count)
 			for range count {
-				raw, hash, err := s.secrets.New()
-				if err != nil {
-					return err
-				}
-				id, err := s.ids.New()
-				if err != nil {
-					return err
-				}
+				raw, hash := s.secrets.New()
+				id := s.ids.New()
 				tokens = append(tokens, emergencytoken.EmergencyToken{TokenID: id, CredentialID: c.CredentialID, EmployeeID: e.EmployeeID, TokenHash: hash, Status: emergencytoken.StatusIssued, ValidFrom: now, ValidUntil: until, IssuedAt: now})
 				result = append(result, raw)
 				hashes = append(hashes, map[string]any{"token_hash": base64.StdEncoding.EncodeToString(hash), "token_hash_hex": hex.EncodeToString(hash), "valid_from": now, "valid_until": until})

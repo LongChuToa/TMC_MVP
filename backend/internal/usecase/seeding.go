@@ -96,10 +96,7 @@ func (s *SeedService) Run(ctx context.Context, fixtures []SeedFixture, password 
 	if adminCode == "" {
 		return nil, fault.Validation("An active global SYS_ADMIN fixture is required.")
 	}
-	requestID, err := s.deps.IDs.New()
-	if err != nil {
-		return nil, err
-	}
+	requestID := s.deps.IDs.New()
 	err = s.deps.Transactions.Within(ctx, func(r Repositories) error {
 		results = make([]SeedAccountResult, 0, len(fixtures))
 		type persisted struct {
@@ -177,10 +174,7 @@ func (s *SeedService) upsert(ctx context.Context, r Repositories, f SeedFixture,
 		return nil, nil, "", err
 	}
 	if created {
-		id, err := s.deps.IDs.ForRequest(namespace, "user-management-fixtures", "employee", input.EmployeeCode)
-		if err != nil {
-			return nil, nil, "", err
-		}
+		id := s.deps.IDs.ForRequest(namespace, "user-management-fixtures", "employee", input.EmployeeCode)
 		e = &employee.Employee{EmployeeID: id, EmployeeCode: input.EmployeeCode, FactoryID: factory.FactoryID, Version: 1}
 	} else {
 		e, err = r.Employees.LockByID(ctx, e.EmployeeID)
@@ -237,18 +231,12 @@ func (s *SeedService) upsert(ctx context.Context, r Repositories, f SeedFixture,
 		return nil, nil, "", err
 	}
 	if newAccount {
-		id, err := s.deps.IDs.ForRequest(namespace, "user-management-fixtures", "account", input.EmployeeCode)
-		if err != nil {
-			return nil, nil, "", err
-		}
+		id := s.deps.IDs.ForRequest(namespace, "user-management-fixtures", "account", input.EmployeeCode)
 		a = &useraccount.UserAccount{AccountID: id, EmployeeID: e.EmployeeID, Username: input.Username, Version: 1, CreatedAt: s.deps.Clock.Now()}
 	} else if !strings.EqualFold(a.Username, input.Username) {
 		return nil, nil, "", conflict("Existing account does not match the fixture username.")
 	}
-	hash, err := s.deps.Passwords.Hash(password)
-	if err != nil {
-		return nil, nil, "", err
-	}
+	hash := s.deps.Passwords.Hash(password)
 	a.PasswordHash, a.PasswordChangedAt, a.UpdatedAt = hash, s.deps.Clock.Now(), s.deps.Clock.Now()
 	a.Status, a.FailedLoginCount, a.LockedUntil = f.AccountStatus, 0, nil
 	if a.Status == useraccount.StatusLocked {
@@ -313,10 +301,7 @@ func (s *SeedService) grants(ctx context.Context, r Repositories, accountID, act
 		if found {
 			continue
 		}
-		id, err := s.deps.IDs.New()
-		if err != nil {
-			return err
-		}
+		id := s.deps.IDs.New()
 		grant := &accountrole.AccountRole{AccountRoleID: id, AccountID: accountID, RoleID: role.RoleID,
 			FactoryID: scope, GrantedBy: &actorID, GrantedAt: s.deps.Clock.Now()}
 		if err = r.Grants.Create(ctx, grant); err != nil {

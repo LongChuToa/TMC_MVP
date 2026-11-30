@@ -68,10 +68,7 @@ func (s *AccountService) GrantRole(ctx context.Context, accountID, targetID stri
 			if err != nil {
 				return err
 			}
-			id, err := s.ids.ForRequest(accountID, meta.IdempotencyKey, "account.role.grant:"+targetID, "grant")
-			if err != nil {
-				return err
-			}
+			id := s.ids.ForRequest(accountID, meta.IdempotencyKey, "account.role.grant:"+targetID, "grant")
 			grant := &accountrole.AccountRole{AccountRoleID: id, AccountID: targetID, RoleID: role.RoleID,
 				FactoryID: factoryID, GrantedBy: &accountID, GrantedAt: s.clock.Now()}
 			if err = r.Grants.Create(ctx, grant); err != nil {

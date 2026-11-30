@@ -36,9 +36,7 @@ func (p *AESGCM) encrypt(plain []byte, purpose string) ([]byte, error) {
 		return nil, err
 	}
 	nonce := make([]byte, aead.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
-		return nil, err
-	}
+	rand.Read(nonce)
 	return aead.Seal(nonce, nonce, plain, []byte(purpose)), nil
 }
 func (p *AESGCM) decrypt(data []byte, purpose string) ([]byte, error) {

@@ -16,10 +16,7 @@ func NewJournal(ids IDGenerator, clock Clock) *Journal {
 	return &Journal{ids: ids, clock: clock}
 }
 func (j *Journal) Audit(ctx context.Context, writer AuditWriter, actor Actor, meta Metadata, action, entity, id string, factoryID *string, changes any, reason string) error {
-	auditID, err := j.ids.New()
-	if err != nil {
-		return err
-	}
+	auditID := j.ids.New()
 	data, err := json.Marshal(changes)
 	if err != nil {
 		return err
@@ -44,10 +41,7 @@ func (j *Journal) Audit(ctx context.Context, writer AuditWriter, actor Actor, me
 	return writer.Append(ctx, entry)
 }
 func (j *Journal) Event(ctx context.Context, writer EventWriter, aggregate, id, eventType string, factoryID *string, payload any) error {
-	eventID, err := j.ids.New()
-	if err != nil {
-		return err
-	}
+	eventID := j.ids.New()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err

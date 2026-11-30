@@ -96,7 +96,7 @@ type PermissionChecker interface {
 	HasPermission(context.Context, string, string, *string) (bool, error)
 }
 
-type PasswordHasher interface{ Hash(string) (string, error) }
+type PasswordHasher interface{ Hash(string) string }
 type PasswordVerifier interface{ Verify(string, string) bool }
 
 type TokenIssuer interface {
@@ -117,13 +117,13 @@ type ResponseCipher interface {
 	Open([]byte) ([]byte, error)
 }
 
-type IDGenerator interface{ New() (string, error) }
+type IDGenerator interface{ New() string }
 type Identifiers interface {
 	IDGenerator
-	ForRequest(string, string, string, string) (string, error)
+	ForRequest(string, string, string, string) string
 }
 type Secrets interface {
-	New() (string, []byte, error)
+	New() (string, []byte)
 	Hash(string) []byte
 }
 type Clock interface{ Now() time.Time }

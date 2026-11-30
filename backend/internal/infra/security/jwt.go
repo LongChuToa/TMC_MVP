@@ -39,10 +39,7 @@ func (t *JWT) Issue(accountID string, now time.Time) (string, error) {
 		return "", err
 	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	payload, err := json.Marshal(tokenClaims{accountID, "tmc-user-qr", "tmc-api", now.Unix(), now.Add(15 * time.Minute).Unix()})
-	if err != nil {
-		return "", err
-	}
+	payload, _ := json.Marshal(tokenClaims{accountID, "tmc-user-qr", "tmc-api", now.Unix(), now.Add(15 * time.Minute).Unix()})
 	input := header + "." + base64.RawURLEncoding.EncodeToString(payload)
 	return input + "." + base64.RawURLEncoding.EncodeToString(t.signature(input)), nil
 }

@@ -40,14 +40,8 @@ func (s *AuthService) issue(ctx context.Context, r Repositories, accountID, fami
 	if err != nil {
 		return result, "", err
 	}
-	raw, hash, err := s.secrets.New()
-	if err != nil {
-		return result, "", err
-	}
-	tokenID, err = s.ids.New()
-	if err != nil {
-		return result, "", err
-	}
+	raw, hash := s.secrets.New()
+	tokenID = s.ids.New()
 	if familyID == "" {
 		familyID = tokenID
 	}
