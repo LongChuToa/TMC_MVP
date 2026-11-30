@@ -9,8 +9,7 @@ package main
 import (
 	"TMC_MVP/internal/config"
 	"TMC_MVP/internal/delivery/api"
-	"TMC_MVP/internal/delivery/api/handler"
-	"TMC_MVP/internal/delivery/api/middleware"
+	"TMC_MVP/internal/delivery/api/handler/health"
 	"TMC_MVP/internal/infra/postgres"
 	"gorm.io/gorm"
 )
@@ -19,14 +18,14 @@ import (
 
 func InitializeServer() (*Server, error) {
 	configConfig := config.LoadConfig()
-	auth := middleware.NewAuthMiddleware(configConfig)
+	string2 := configConfig.AppPort
 	db, err := postgres.Connect(configConfig)
 	if err != nil {
 		return nil, err
 	}
 	healthChecker := postgres.NewHealthChecker(db)
-	health := handler.NewHealthHandler(healthChecker)
-	service := api.NewApiService(auth, health, configConfig)
+	handler := health.New(healthChecker)
+	service := api.NewService(string2, handler)
 	server := &Server{
 		Config:     configConfig,
 		ApiService: service,

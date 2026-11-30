@@ -2,7 +2,7 @@
 
 This brief covers the REST API that the M1 service exposes on top of the `user_qr` schema. Every endpoint maps to a use case (UC‑xx) in `backend/db/queries/repository_queries.sql`.
 
-The backend implements all 23 operations below: 14 User Management operations and 9 Device/QR/Edge operations, plus the UC-16 outbox relay. The detailed request/response contract is [OpenAPI](../openapi.yaml).
+The backend implements all 24 operations below: 15 User Management operations and 9 Device/QR/Edge operations, plus the UC-16 outbox relay. The detailed request/response contract is [OpenAPI](../openapi.yaml).
 
 ## Conventions
 
@@ -30,6 +30,7 @@ The backend implements all 23 operations below: 14 User Management operations an
 | `PATCH /api/v1/employees/{id}` | `employee:update` | 04 | `If-Match` required. Only full_name, work_email, phone_number, national_id, department, job_title, shift_code and hr_external_id are mutable. Omitted fields are preserved; null clears nullable fields. Rejects unknown fields and updates to TERMINATED employees. |
 | `POST /api/v1/employees/{id}/status` | `employee:change_status` | 05 | Body `{status, reason, terminated_on?}`. Reason is required, max 255 characters. terminated_on is required only for TERMINATED and cannot precede hired_on. Applies the cascades in DATABASE_DESIGN §6.2. |
 | `GET /api/v1/employees/{id}/audit?cursor=&limit=` | `audit:read` | 17 | |
+| `GET /api/v1/me/profile` | `profile:read_self` | — | Resolves the employee from the JWT account; no directory permission is required. Returns the Employee representation and ETag. PII still requires scoped `employee:read_pii`. ACTIVE accounts with ACTIVE or ON_LEAVE employees may read their profile. |
 
 ### Phone and QR (self-service from the Employee PWA)
 

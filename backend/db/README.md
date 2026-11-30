@@ -18,7 +18,8 @@ backend/db/
 │   ├── V002__reference_data.sql          factories, 6 roles, 15 permissions, matrix (idempotent)
 │   ├── V003__interface_views.sql         6 views = the only things other modules may read
 │   ├── V004__db_roles_and_grants.sql     least-privilege DB roles
-│   └── V005__align_credential_device_views.sql shared credential/device eligibility
+│   ├── V005__align_credential_device_views.sql shared credential/device eligibility
+│   └── V006__edge_feed_retention.sql     Edge retention watermark and usage-report deduplication
 ├── seed/sample_data.sql                10 employees covering every status/edge case (dev/test only)
 ├── queries/repository_queries.sql      parameterised SQL per use case UC-01..UC-21
 ├── tests/verify.sql                    expected results + statements that MUST fail
@@ -34,6 +35,8 @@ backend/db/
 
 ## 3. Quick start
 
+For a complete local API/database, supply the required `backend/.env` as described in [the backend quick start](../../README.md#run-the-backend-locally), then run `docker compose --env-file backend/.env -f backend/compose.yaml up -d --build --wait` from the repository root. It uses its own project volumes and database, separate from the database-only workflow below. All secrets come from `.env`; startup refuses a missing file and does not generate replacements. Its migration ledger is `tmc_bootstrap.migrations`, and its initial seed is skipped after successful initialization.
+
 From the `backend/db/` folder:
 
 ```bash
@@ -43,7 +46,7 @@ From the `backend/db/` folder:
 The script does the following:
 
 1. Starts the `tmc-pg` container and waits until it is healthy.
-2. Applies V001–V005 and the legacy SQL fixture, and stops at the first error.
+2. Applies V001–V006 and the legacy SQL fixture, and stops at the first error.
 3. Runs `tests/verify.sql`.
 
 The same steps by hand:
@@ -56,6 +59,7 @@ for f in migrations/V001__create_user_qr_schema.sql \
          migrations/V003__interface_views.sql \
          migrations/V004__db_roles_and_grants.sql \
          migrations/V005__align_credential_device_views.sql \
+         migrations/V006__edge_feed_retention.sql \
          seed/sample_data.sql; do
   echo ">> $f"
   docker exec -i tmc-pg psql -U postgres -d tmc -v ON_ERROR_STOP=1 -q -f "/work/$f" || break
@@ -88,11 +92,10 @@ GUI clients (DBeaver, pgAdmin, DataGrip) connect with `postgresql://postgres:pos
 
 If a B statement **succeeds**, a rule is missing. Run `scripts/reset_dev.sql` afterwards, because a passing B statement leaves test data behind.
 
-The V001–V004 SQL fixture was last verified on **2026-11-26** with `postgres:16`: every Part A result matched, all 15 B statements failed with the expected constraint, and all C results were as expected. V005 and the application seed have not been executed or tested in this change.
 
 ### Application seed with real adapters
 
-The SQL fixture deliberately contains placeholder password hashes and synthetic national-ID ciphertext. To prepare usable User Management accounts, use the separate command in `backend/cmd/seed-users` after migrations V001–V005 have been applied. It also works with a migrated database containing only the V002 reference data, without loading `sample_data.sql`.
+The SQL fixture deliberately contains placeholder password hashes and synthetic national-ID ciphertext. To prepare usable User Management accounts, use the separate command in `backend/cmd/seed-users` after all migrations V001–V006 have been applied. The command also works without loading `sample_data.sql`: apply V001–V006, including the V002 reference data, then run the application seed. V006 creates the retention watermark and usage-report tables required by the Edge APIs and relay.
 
 Before invoking the command, supply the existing database connection settings (`DATABASE_URL` or `DB_*`) and `PII_ENCRYPTION_KEY` / `PII_INDEX_KEY` from the environment or the existing `backend/.env` mechanism. Each PII key must be a base64-encoded 32-byte value, and the two keys must differ. Supply `SEED_PASSWORD` externally: 12–1024 characters, with no built-in default. It is used for the ten development accounts and is never printed. The seed does not generate keys or require a JWT; API login later requires a valid `JWT_SECRET_KEY` of at least 32 bytes. Keep using the existing `.env.example` for configuration names.
 
@@ -108,7 +111,7 @@ It prepares the same ten employee codes/usernames as the SQL fixture, with globa
 
 Each invocation resets fixture passwords, re-encrypts mutable fixture national IDs, updates mutable profile/account versions and revokes old refresh sessions. Live matching role grants are reused; historical revoked grants are retained. All writes, masked audit entries and outbox events commit in one transaction or roll back together. This is repeatable fixture preparation, not a no-op on subsequent runs.
 
-The command does not migrate the database, start a server, create devices/QR keypairs, or seed the remaining QR/Edge scenarios. Use the legacy SQL fixture for those database-only scenarios. The command is not wired into API startup or `setup.sh` and has not been run as part of this change.
+The command does not migrate the database, start a server, create devices/QR keypairs, or seed the remaining QR/Edge scenarios. Use the legacy SQL fixture for those database-only scenarios. The command is not wired into API startup or `setup.sh`. Standalone Compose runs it once through its bootstrap seed service and records completion; integration Compose runs its separate seed service before starting the backend.
 
 ## 5. Application users
 
@@ -144,7 +147,8 @@ postgresql://m1_service:<pwd>@localhost:5432/tmc?options=-csearch_path%3Duser_qr
 
 ## 7. Adding a migration
 
-* Name the next migration `V006__short_description.sql`. Never edit a migration that has already been applied anywhere.
+* V006 already exists. Name the next migration `V007__short_description.sql`. Never edit a migration that has already been applied anywhere.
+* Add the new file to the ordered migration list in `scripts/setup.sh` and the manual instructions above. The integration Compose workflow initializes migrations only on a new PostgreSQL volume; apply new migrations explicitly to an existing database.
 * Keep migrations forward-only. PostgreSQL has no `CREATE TYPE IF NOT EXISTS`, so each file runs exactly once.
 * For a real deployment, use a migration tool that records which versions ran. Flyway already matches the `V001__…` naming; golang-migrate also works.
 

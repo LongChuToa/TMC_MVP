@@ -14,6 +14,7 @@ import (
 )
 
 type UseCases interface {
+	GetSelf(context.Context, string) (um.EmployeeProfile, error)
 	Create(context.Context, string, um.CreateEmployee, um.Metadata) (um.EmployeeProfile, error)
 	Get(context.Context, string, string) (um.EmployeeProfile, error)
 	List(context.Context, string, um.EmployeeQuery) (um.EmployeePage, error)
