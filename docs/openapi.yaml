@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: M1 User & QR Management API
-  version: 1.0.0
+  version: 1.2.0
   description: |
     REST API for the M1 User & QR Management service.
 
@@ -20,14 +20,14 @@ info:
       signed with Ed25519. The QR validity period is 30 seconds.
     - QR signing bytes, encoding, nonce and lifetime rules are specified in
       docs/QR_CONTRACT.md, with an interoperability fixture in
-      docs/contracts/qr-v1-vector.json. QR validation and replay storage belong
-      to the downstream validator and are outside this module's MVP.
+      docs/contracts/qr-v1-vector.json. M1 verifies scanned QR payloads through
+      IQrVerification and a gate-scoped mTLS adapter; nonce claims persist in PostgreSQL.
     - Work email, phone and national ID are omitted without employee:read_pii
       for the employee factory. Full name belongs to the scoped directory.
     - Request IDs are UUIDs and are generated when omitted.
     - Refresh/logout retain optional Origin validation and require the signed
       CSRF cookie/header proof when a correctly formatted refresh cookie is present.
-    - All 24 documented operations are implemented, including Device/QR/Edge.
+    - All 26 documented operations are implemented, including Dynamic QR and emergency-token verification.
       An outbox relay publishes events every two seconds.
     - QR credentials have a 90-day lifetime. Emergency tokens expire after at
       most 72 hours and never outlive their credential. At most five are live.
@@ -88,6 +88,8 @@ tags:
     description: Internal employee lookup and access status.
   - name: Internal - Edge
     description: Edge snapshot, event feed and emergency-token usage interfaces.
+  - name: Internal - QR Verification
+    description: M1 access decisions for trusted M2 gate callers.
 
 security:
   - BearerAuth: []
@@ -327,6 +329,15 @@ paths:
             type: string
             maxLength: 256
           example: cuong
+        - name: shift_code
+          in: query
+          required: false
+          allowEmptyValue: true
+          description: Exact, case-sensitive shift code; intersects factory, status, search and permission scope. Omitted or empty means no shift filter.
+          schema:
+            type: string
+            maxLength: 20
+          example: SHIFT_A
         - name: cursor
           in: query
           required: false
@@ -1142,6 +1153,108 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConcurrentUpdate'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/qr/verify:
+    post:
+      tags: [Internal - QR Verification]
+      summary: Verify a scanned Dynamic QR and claim its nonce
+      description: |
+        Calls the M1 IQrVerification use case also available to in-process M2.
+        Requires a verified client certificate whose URI SAN matches exactly one
+        QR_GATE_CLIENTS binding. Factory and gate come from that binding only;
+        headers/body cannot override scope. Empty configuration denies all callers.
+        OpenAPI 3.0 cannot represent mutual TLS as a security scheme; security: []
+        removes inherited Bearer authentication and does not mean anonymous access.
+        HTTP 200 contains either an allow or deny decision. Only an explicit allowed=true,
+        reason QR_ACCEPTED, matching gate/factory and unexpired valid_until authorizes M2.
+        Verifies the strict QR contract, Ed25519 signature, employee/key/device binding,
+        ACTIVE employee/credential/device, factory, exact 30-second TTL and credential expiry.
+        No clock-skew extension is granted. Accepted nonces are claimed atomically in
+        PostgreSQL for at least 120 seconds, shared by all instances using that database.
+        Invalid payloads do not consume nonces. After an ambiguous timeout, use a fresh QR;
+        request idempotency does not replay grants. Every infrastructure failure fails closed.
+        This deployment uses its connected database; offline Edge synchronization and
+        physical gate/attendance processing are separate integrations.
+      operationId: verifyDynamicQr
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QrVerificationRequest'
+      responses:
+        '200':
+          description: Explicit allow/deny decision; HTTP success alone never authorizes entry.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrVerificationDecision'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/emergency-tokens/verify:
+    post:
+      tags: [Internal - QR Verification]
+      summary: Verify and atomically consume an emergency token
+      description: |
+        Calls IQrVerification.VerifyEmergency. Uses the same verified certificate
+        URI SAN allowlist as Dynamic QR verification; gate/factory are never accepted
+        from request data. An empty allowlist denies all callers. security: [] removes
+        inherited Bearer authentication; mTLS and the URI binding remain mandatory.
+        Accepts the original canonical base64url token (32 bytes, 43 characters), not
+        its hash. M1 computes SHA-256 and looks up trusted token/credential/employee state.
+        Checks ISSUED state, valid_from <= now < valid_until, active/unexpired credential,
+        active owned device, ACTIVE employee and matching factory. No clock-skew allowance.
+        A successful transaction changes ISSUED to USED and writes audit/outbox together.
+        Only one concurrent caller using this database can consume a token. Errors or
+        failed commits never return a grant. No request idempotency replay is provided.
+        The same token after restart or an ambiguous timeout is not usable again.
+        Decisions expire at the earliest of 30 seconds after acceptance, token expiry
+        and credential expiry. HTTP 200 also contains denials: M2 must inspect allowed,
+        reason, scope and validity, then act at most once. Online consumption is already
+        recorded; do not submit it again as a separate offline usage report.
+        This is verification within the current connected database authority; offline
+        Edge projection/sync and cross-authority conflict resolution remain separate.
+      operationId: verifyEmergencyToken
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmergencyVerificationRequest'
+      responses:
+        '200':
+          description: Explicit emergency-token grant or denial; never authorize from HTTP status alone.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrVerificationDecision'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -2099,6 +2212,61 @@ components:
           format: date-time
       additionalProperties: false
 
+    QrVerificationRequest:
+      type: object
+      required: [qr_payload]
+      additionalProperties: false
+      properties:
+        qr_payload:
+          type: string
+          description: |
+            Original scanned JSON text. Do not parse/reserialize it before submission.
+            Payloads exceeding 2048 UTF-8 bytes and invalid inner JSON produce a
+            QR_MALFORMED decision. Outer transport JSON is limited to 64 KiB.
+    EmergencyVerificationRequest:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          description: Original issued token. Invalid token encoding is a business denial, not a transport error. Never submit a token hash.
+    QrVerificationDecision:
+      type: object
+      additionalProperties: false
+      required: [allowed, reason, verification_id, request_id, factory_code, gate_id]
+      description: |
+        Denials omit employee_id, key_id and valid_until. Grants include all three;
+        valid_until is the earlier of payload and credential expiry for Dynamic QR;
+        emergency decisions also have a 30-second maximum window after acceptance. M2 must check
+        scope/current time, never open twice for one decision and fail closed on errors.
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type: string
+          enum: [QR_ACCEPTED, QR_MALFORMED, QR_INVALID_SIGNATURE, QR_INVALID_LIFETIME, QR_NOT_YET_VALID, QR_EXPIRED, QR_KEY_UNUSABLE, EMPLOYEE_NOT_ELIGIBLE, FACTORY_NOT_ALLOWED, QR_REPLAYED, EMERGENCY_TOKEN_ACCEPTED, EMERGENCY_TOKEN_MALFORMED, EMERGENCY_TOKEN_UNUSABLE, EMERGENCY_TOKEN_NOT_YET_VALID, EMERGENCY_TOKEN_EXPIRED, EMERGENCY_TOKEN_REPLAYED]
+        verification_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          format: uuid
+        factory_code:
+          type: string
+          pattern: '^[A-Z]{2,8}$'
+        gate_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+        employee_id:
+          type: string
+          format: uuid
+        key_id:
+          type: string
+        valid_until:
+          type: string
+          format: date-time
+
     DynamicQrPayload:
       type: object
       description: |
@@ -2108,9 +2276,9 @@ components:
         compact JSON without signature, in the field order employee_id,
         expires_at, issued_at, key_id, nonce, version. Both consumers must
         reconstruct these exact bytes rather than use arbitrary JSON ordering.
-        The downstream validator owns signature/time/binding checks and
-        atomic nonce claims retained for 120 seconds; these operations are
-        outside this module's MVP. No QR validation route is exposed by M1.
+        M1 IQrVerification performs signature/time/binding checks and atomic
+        nonce claims retained for at least 120 seconds. Its mTLS transport adapter
+        is POST /internal/v1/qr/verify. The PWA remains responsible for signing.
       required: [version, employee_id, key_id, issued_at, expires_at, nonce, signature]
       properties:
         version:

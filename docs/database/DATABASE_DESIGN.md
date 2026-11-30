@@ -368,7 +368,7 @@ sequenceDiagram
 `{"version":1,"employee_id":"<uuid>","key_id":"k-BD0412-01","issued_at":1795743490,"expires_at":1795743520,"nonce":"<128-bit base64url>","signature":"<base64url Ed25519>"}`.
 There is no device fingerprint in the token. Used nonces are stored by the Edge validator (decision D2-A), not in M1.
 
-The diagram describes downstream integration. This MVP implements user and QR management plus data interfaces; QR validation and nonce storage are outside this module. [QR_CONTRACT.md](../QR_CONTRACT.md) defines the exact signing bytes, base64 encodings, 30-second payload TTL, 90-day credential lifetime and downstream nonce contract. [qr-v1-vector.json](../contracts/qr-v1-vector.json) provides a reproducible signed example.
+The diagram describes the module integration boundary. M1 now verifies QR through `IQrVerification` and its gate-scoped mTLS adapter, and V007 persists accepted nonces in `qr_nonce_claims`. M2 remains responsible for gate hardware and M3 for attendance. The current backend uses its connected database; offline Edge replication remains separate. [QR_CONTRACT.md](../QR_CONTRACT.md) defines the exact signing bytes, encodings, lifetimes and nonce rules. [qr-v1-vector.json](../contracts/qr-v1-vector.json) provides a reproducible signed example; [QR_VERIFICATION.md](../QR_VERIFICATION.md) describes the verifier implementation and deployment.
 
 ---
 

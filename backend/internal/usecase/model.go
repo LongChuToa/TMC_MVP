@@ -56,8 +56,8 @@ type EmployeePage struct {
 	NextCursor *string
 }
 type EmployeeQuery struct {
-	Factory, Status, Query, Cursor string
-	Limit                          int
+	Factory, Status, ShiftCode, Query, Cursor string
+	Limit                                     int
 }
 type StatusChange struct {
 	Status       employee.Status

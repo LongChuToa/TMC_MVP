@@ -62,15 +62,19 @@ The backend implements all 24 operations below: 15 User Management operations an
 | `GET /internal/v1/employees/{id}` | M3, M4 | — | Row of `v_employee_basic`: directory full_name, no phone/email/national ID/HR external ID |
 | `GET /internal/v1/edge/{factory}/snapshot` | Edge Sync Agent | 15 | All verification keys and emergency-token hashes for that factory, plus `as_of` |
 | `GET /internal/v1/edge/{factory}/events?after={feed_seq}` | Edge Sync Agent | 20 | Published events for the factory, ordered by `feed_seq` (at-least-once delivery). 410 if the cursor is older than 30 days. |
+| `POST /internal/v1/qr/verify` | M2 Gate (allowlisted mTLS URI SAN) | — | Original `qr_payload` string; explicit allow/deny decision. Gate/factory come from certificate configuration. |
+| `POST /internal/v1/emergency-tokens/verify` | M2 Gate (same mTLS URI binding) | — | Original `token`; check hash/state/window/employee/factory and atomically consume with audit/outbox before granting. |
 | `POST /internal/v1/edge/{factory}/emergency-token-usage` | Edge Sync Agent | 10 | Body `[{token_hash, used_at}]`. Idempotent. |
 
 V005 makes `v_access_status` and `v_edge_qr_verification` share `v_usable_qr_credentials`: credential ACTIVE and unexpired, corresponding device ACTIVE and owned by the same employee. `may_enter` additionally requires employee ACTIVE. The helper is internal to M1; external view columns and grants stay compatible.
 
 Internal endpoint middleware requires a client certificate in a transport-verified TLS chain; plain HTTP receives 403. Set `TLS_CERT_FILE`, `TLS_KEY_FILE` and `TLS_CLIENT_CA_FILE` together to enable the HTTPS listener. Public requests may omit a client certificate; internal requests must present one signed by the configured CA. No forwarded certificate header is trusted. SUSPENDED accounts receive no effective business permissions from `v_account_effective_permissions`.
 
+Employee list queries also accept optional `shift_code` (exact case-sensitive match, at most 20 characters). It intersects factory/status/search, caller factory scope and keyset cursor. Omitted/empty means no shift filter; repeated or invalid values return 400.
+
 ## QR and Edge implementation
 
-- This MVP covers user and QR credential management and downstream data interfaces. It does not implement QR validation or consumed-nonce storage. The shared signing, nonce and lifetime contract is specified in [QR_CONTRACT.md](../QR_CONTRACT.md), with a signed fixture in [qr-v1-vector.json](../contracts/qr-v1-vector.json).
+- M1 now includes QR verification through `usecase.IQrVerification` and a gate-scoped mTLS HTTP adapter. V007 persists atomic nonce claims for at least 120 seconds; validation checks current key/device/employee state, factory, Ed25519 signature and strict 30-second payload lifetime. See [QR_CONTRACT.md](../QR_CONTRACT.md), [verification setup](../QR_VERIFICATION.md) and the signed fixture. Offline Edge state replication, gate hardware and attendance processing are separate integrations.
 - The QR and Edge services live in `usecase/qr.go` and `usecase/edgesync.go`, alongside their models, ports, permission, audit and encrypted replay workflows. HTTP adapters are `delivery/api/handler/qr.go` and `edgesync.go`. SQL adapters, the connection and the transaction boundary share `infra/postgres/`; Wire constructs the server dependencies in `cmd/server/wire.go`.
 - Device enrollment, replacement, rotation, emergency issuance and administrative revocation serialize on the employee row, alongside suspension/termination. An ACTIVE employee is required for self-service mutations; ON_LEAVE may still read existing usable credential metadata. Each employee has at most one ACTIVE device and credential.
 - Public keys and optional fingerprints are canonical standard-base64 encodings of exactly 32 bytes. Enrollment creates a 90-day credential with fixed QR TTL 30 seconds. Rotation accepts an expired ACTIVE credential if its device remains ACTIVE, revokes the old key's emergency tokens and registers a fresh public key. The PWA creates and retains the private key.
@@ -78,7 +82,7 @@ Internal endpoint middleware requires a client certificate in a transport-verifi
 - Internal usage reports accept 1–500 records and validate the factory and the original usage time against the token's validity window. Reports deduplicate by `(factory_id, token_hash, used_at)`; this natural idempotency also covers conflict reports. The optional request `Idempotency-Key` is not an account-scoped replay key on this internal interface. A conflicting use or a report for a revoked token preserves the terminal state and records an audit/outbox anomaly.
 - The relay starts with the server, runs every two seconds and publishes batches of at most 500 under the shared advisory lock. State changes, audit and outbox inserts commit together. Each snapshot includes `next_after`, read with both projections in one database statement; the Edge resumes the feed from that cursor. Feed pages include factory-specific and global events in increasing `feed_seq` order and contain at most 500 events.
 - Migration V006 adds the durable pruning watermark and usage-report deduplication table. Relay cleanup retains 30 days of published events and updates the watermark transactionally. A positive cursor below that watermark returns 410; ordinary sequence gaps do not. On 410, replace the local cache with a fresh snapshot and resume at its `next_after`. Consumers must tolerate repeated state-transfer events, including events that were pending publication when a snapshot was taken.
-- SIGINT/SIGTERM cancels the relay and gracefully shuts down HTTP before closing the database pool.
+- SIGINT/SIGTERM cancels the relay and nonce cleanup worker and gracefully shuts down HTTP before closing the database pool.
 
 ## Examples
 

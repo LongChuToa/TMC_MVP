@@ -76,7 +76,7 @@ func (h *EmployeeHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := usecase.EmployeeQuery{Factory: c.Query("factory"), Status: c.Query("status"), Query: c.Query("q"), Cursor: c.Query("cursor"), Limit: limit}
+	query := usecase.EmployeeQuery{Factory: c.Query("factory"), Status: c.Query("status"), ShiftCode: c.Query("shift_code"), Query: c.Query("q"), Cursor: c.Query("cursor"), Limit: limit}
 	result, err := h.useCases.List(c.Request.Context(), c.GetString("account_id"), query)
 	if err != nil {
 		response.Error(c, err)

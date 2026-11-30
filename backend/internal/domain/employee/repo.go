@@ -8,6 +8,7 @@ type Filter struct {
 	// an empty non-nil slice allows none. It intersects with FactoryID.
 	FactoryIDs []string
 	Status     *Status
+	ShiftCode  string
 	Query      string
 	Cursor     string
 	Limit      int

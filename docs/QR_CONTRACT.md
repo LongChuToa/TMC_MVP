@@ -2,9 +2,9 @@
 
 ## Scope and ownership
 
-The MVP module implements user, account, device and QR credential management. M1 registers public keys, rotates/revokes credentials, issues emergency tokens and exposes snapshots/events for downstream consumers. It does not validate scanned QR codes, verify their signatures or store consumed Dynamic QR nonces. Edge sync APIs are data interfaces, not a QR validator.
+The MVP module implements user, account, device and QR credential management and verification. M1 registers public keys, rotates/revokes credentials, issues emergency tokens and exposes snapshots/events. Its IQrVerification interface verifies scanned Dynamic QR payloads and atomically records accepted nonces in PostgreSQL; POST /internal/v1/qr/verify is the gate-scoped mTLS adapter. Edge sync APIs remain data interfaces, separate from verification.
 
-The Employee PWA generates and retains the non-exportable Ed25519 private key in IndexedDB, creates/signs/displays QR payloads and refreshes them every 30 seconds. The downstream validator owns signature, time, employee/key binding and replay checks. Those consumer responsibilities are specified here for interoperability; implementing them is outside this module's MVP.
+The Employee PWA generates and retains the non-exportable Ed25519 private key in IndexedDB, creates/signs/displays QR payloads and refreshes them every 30 seconds. M1 owns signature, time, employee/key binding and replay checks. M2 Gate Control invokes the interface, checks its decision and operates gate hardware; M3 records attendance. Neither PWA display, physical gate control nor attendance processing is implemented by this backend.
 
 ## Credential API and lifetimes
 
@@ -50,9 +50,29 @@ Base64url uses `-` and `_` instead of `+` and `/`, with no `=` padding or whites
 
 The PWA generates a fresh random 128-bit nonce for every newly generated payload, including each refresh. A nonce is public and signed; it is not a device fingerprint, refresh token, emergency token or AES-GCM encryption nonce.
 
-The downstream validator must use the registered key and synchronized employee/credential state. Its integration contract requires successful signature verification, employee/key ownership matching, an eligible employee and usable credential, `expires_at - issued_at = 30`, and `issued_at <= validation_time < expires_at`. An expired credential (`validation_time >= not_after`) or an invalidated key cannot authorize entry even if the payload's TTL has not elapsed. This contract grants no additional Dynamic QR clock-skew allowance; the emergency usage report's separate 30-second allowance does not extend QR TTL.
+The M1 validator uses the registered key and current employee/credential/device state. Successful verification requires an ACTIVE employee, credential and device, matching device/employee ownership and factory, a valid signature, `expires_at - issued_at = 30`, and `issued_at <= validation_time < expires_at`. An expired credential (`validation_time >= not_after`) or an invalidated key cannot authorize entry even if the payload's TTL has not elapsed. This contract grants no additional Dynamic QR clock-skew allowance; the emergency usage report's separate 30-second allowance does not extend QR TTL.
 
-After all checks pass, the validator atomically claims `(key_id, nonce)` before authorizing entry. An already claimed nonce is rejected, including concurrent presentations. Retain that claim for 120 seconds from first successful acceptance, shared by validators in the same validation authority so another worker cannot accept the same QR. Invalid payloads must not consume a nonce. Persistence and recovery of that replay state belong to the validator, outside M1; no M1 nonce table or QR validation route is required.
+After all checks pass, M1 atomically claims `(key_id, nonce)` before authorizing entry. An already claimed nonce is rejected, including concurrent presentations. PostgreSQL table `user_qr.qr_nonce_claims` (V007) retains the claim for at least 120 seconds from acceptance, shared by instances using that database and preserved across restart. Employee-row locks serialize verification with rotation/revocation/status mutations. Invalid payloads do not consume a nonce. A maintenance worker removes expired claims in bounded batches each minute; delayed cleanup is conservative. The claim itself is also a short-lived acceptance record; it is not an attendance event. Operational decision logs contain correlation, gate and reason fields, never the raw QR.
+
+## Calling M1 from Gate Control
+
+In-process M2 receives `usecase.IQrVerification` from the composition root. Its `Verify` request contains the original scanned string, trusted factory/gate context and an optional UUID request ID. Direct callers must establish that context themselves; arbitrary request data is not trusted authorization. The HTTP adapter accepts only `{qr_payload: string}` at `POST /internal/v1/qr/verify`. It resolves scope from exactly one allowlisted URI SAN in a verified client certificate, using `QR_GATE_CLIENTS`; an empty allowlist denies access. Forwarded certificate/factory/gate headers are ignored. The clock comes from M1, not from caller-supplied validation time.
+
+A transport-valid request returns HTTP 200 with `allowed`, `reason`, `verification_id`, `request_id`, `factory_code` and `gate_id`. Only grants add `employee_id`, `key_id` and `valid_until` (the earlier of payload and credential expiry). M2 must check explicit acceptance, scope and expiry before opening, and must never reuse one decision to open again. Invalid transport JSON returns 400, unauthorized callers 403 and infrastructure errors 503; errors never authorize entry. Inner QR validation failures are denial decisions. Reasons are defined in OpenAPI, including malformed, invalid signature/lifetime, future/expired, unusable key, ineligible employee, wrong factory and replay.
+
+A lost response or failed gate command does not undo a committed nonce claim. Use a fresh QR after an ambiguous timeout; replaying a request or an Idempotency-Key does not produce another grant. A gate-level retry protocol would require a separate decision-consumption design in M2.
+
+## Emergency token verification
+
+M1 also exposes `IQrVerification.VerifyEmergency` and `POST /internal/v1/emergency-tokens/verify`. Submit only the original issued token in `{token: string}`. M1 validates its canonical 32-byte base64url encoding, computes SHA-256 over the token text and resolves state from storage. It does not accept a caller-supplied hash or employee/factory identity as proof of possession.
+
+Acceptance requires ISSUED state, `valid_from <= now < valid_until`, an ACTIVE/unexpired credential and owned ACTIVE device, an ACTIVE employee and matching trusted factory. The employee is locked before the token. A conditional transition to USED, audit and `EmergencyTokenUsed` event commit atomically; failures never return a grant and invalid tokens do not consume state. USED tokens remain unusable across restart and are not pruned like the 120-second QR nonce cache.
+
+A well-formed request returns the same scoped decision shape as Dynamic QR; success reason is `EMERGENCY_TOKEN_ACCEPTED`. The decision expires at the earliest of 30 seconds after acceptance, token expiry and credential expiry; M2 may act at most once. Malformed, unknown/revoked, future, expired and used tokens have distinct refusal reasons in OpenAPI. The endpoint uses the same gate-bound mTLS identity configuration. Every storage/commit failure fails closed. Online consumption already records the use and must not be re-submitted as an independent offline report. Edge-local hash/consumption storage and offline sync remain separate integration work.
+
+## Deployment boundary
+
+The current executable verifies against its connected PostgreSQL database. Offline Edge use requires deploying the M1 verifier with local trusted state, a shared nonce store for that authority, synchronized clock, snapshot/event application, freshness policy and recovery. These Edge runtime/replication features are not implemented here. Independent offline databases do not provide a global nonce namespace or instantaneous revocation across factories. Gate/attendance integration and end-to-end latency still need separate validation.
 
 ## Interoperability fixture
 

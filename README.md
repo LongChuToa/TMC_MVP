@@ -32,7 +32,7 @@ The system follows a modular architecture with a RESTful API and PostgreSQL data
 - Register Ed25519 public keys for downstream QR signature verification.
 - Support QR credential revocation.
 - Apply a fixed 30-second QR validity period.
-- Specify the nonce contract for downstream replay detection.
+- Verify scanned QR payloads through M1's gate-scoped interface and atomically reject nonce replay.
 
 ### 5. Device Management
 - Register and manage employee devices.
@@ -68,7 +68,7 @@ Then start the stack from the repository root:
 docker compose --env-file backend/.env -f backend/compose.yaml up -d --build --wait
 ```
 
-The API is available at [http://localhost:5000](http://localhost:5000), or the APP_PORT in `.env`. The stack creates PostgreSQL and its network, applies V001–V006, and seeds the development accounts. It requires no local Go installation or external database. Missing `.env` stops Compose, even with existing configuration volumes or environment variables; invalid/missing secrets stop initialization. Startup never generates replacement secrets.
+The API is available at [http://localhost:5000](http://localhost:5000), or the APP_PORT in `.env`. The stack creates PostgreSQL and its network, applies V001–V007, and seeds the development accounts. It requires no local Go installation or external database. Missing `.env` stops Compose, even with existing configuration volumes or environment variables; invalid/missing secrets stop initialization. Startup never generates replacement secrets.
 
 Log in as `an.nguyen` (SYS_ADMIN), `binh.tran` (HR_STAFF), or `tmc-bd-0412` (EMPLOYEE), using SEED_PASSWORD from `backend/.env`. Secret values are not printed in startup logs. The API connects as limited role `tmc_app`; init derives separate service files from `.env` so the API does not receive the admin password, and PostgreSQL does not receive JWT/PII keys. PostgreSQL is not published to the host. The default CORS origins are localhost and 127.0.0.1 on port 5173.
 
@@ -119,7 +119,13 @@ backend/internal/
 
 Google Wire constructs the server's services, handlers and shared dependencies from `backend/cmd/server/wire.go`. `providers.go` supplies configured security adapters and registers the HTTP routes/TLS listener; `relay.go` runs the Edge publisher. To regenerate the checked-in `wire_gen.go` after changing constructors, run `go generate ./cmd/server` from `backend/`. GORM remains the database connection adapter; repositories execute SQL within the same `database/sql` transaction. Domain entities and HTTP DTOs keep separate contracts.
 
-The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads, and an external validator handles verification and nonce replay checks.
+The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads; M1 verifies signatures, eligibility and atomic nonce replay through its IQrVerification interface or a gate-scoped mTLS adapter.
+
+### Gate verification
+
+M1 exposes `usecase.IQrVerification` to in-process Gate Control and `POST /internal/v1/qr/verify` for trusted remote callers. Configure a TLS listener and `QR_GATE_CLIENTS` URI SAN bindings; an empty allowlist denies all gate callers. The adapter accepts `{qr_payload: string}` and derives factory/gate from the certificate binding. HTTP 200 can carry a denial: only an explicit, scoped, unexpired `allowed=true` decision authorizes entry. PostgreSQL persists nonce claims across instances/restarts for at least 120 seconds. See [the QR contract](docs/QR_CONTRACT.md) and [verification setup](docs/QR_VERIFICATION.md).
+
+This executable verifies against its connected database. Offline Edge deployment, snapshot/event replication, gate hardware, attendance and Employee PWA display remain separate integrations.
 
 ### Database
 
@@ -132,7 +138,9 @@ PostgreSQL is used as the primary relational database for storing employee infor
 3. The public key is registered with the backend.
 4. The application generates a dynamic QR payload containing the employee identifier, key identifier, timestamps, nonce, and digital signature.
 5. The QR code is presented for verification.
-6. A downstream validator checks the signature, validity period, and nonce to detect replay attempts; validation is outside this module's MVP.
+6. M2 calls M1 to verify the signature, current employee/key/device state, factory and validity period, then atomically claim the nonce before returning an explicit access decision. M2 controls the gate and M3 records attendance.
+
+M2 can also call `POST /internal/v1/emergency-tokens/verify` with an issued emergency token. M1 checks its hash, validity and current state, then consumes it atomically with audit/outbox; duplicate presentations cannot grant again. Employee directory queries support `shift_code` alongside factory/status/search and permission scope.
 
 The QR payload does not contain personal identifiable information (PII).
 

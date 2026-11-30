@@ -155,7 +155,7 @@ func (s *EmployeeService) Get(ctx context.Context, accountID, id string) (result
 
 func (s *EmployeeService) List(ctx context.Context, accountID string, input EmployeeQuery) (result EmployeePage, err error) {
 	result.Items = []EmployeeProfile{}
-	if input.Limit < 1 || input.Limit > 100 || !Text(input.Query, 256, false) ||
+	if input.Limit < 1 || input.Limit > 100 || !Text(input.Query, 256, false) || !Text(input.ShiftCode, 20, false) ||
 		(input.Factory != "" && !ValidFactoryCode(input.Factory)) ||
 		(input.Status != "" && !ValidStatus(employee.Status(input.Status))) ||
 		(input.Cursor != "" && !ValidEmployeeCode(input.Cursor)) {
@@ -169,7 +169,7 @@ func (s *EmployeeService) List(ctx context.Context, accountID string, input Empl
 		if scope.Empty() {
 			return fault.Denied
 		}
-		filter := employee.Filter{Query: input.Query, Cursor: input.Cursor, Limit: input.Limit}
+		filter := employee.Filter{Query: input.Query, ShiftCode: input.ShiftCode, Cursor: input.Cursor, Limit: input.Limit}
 		if !scope.AllFactories {
 			filter.FactoryIDs = append([]string{}, scope.FactoryIDs...)
 		}

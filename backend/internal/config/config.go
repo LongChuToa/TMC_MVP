@@ -24,6 +24,7 @@ type Config struct {
 	TLSCertFile      string
 	TLSKeyFile       string
 	TLSClientCAFile  string
+	QRGateClients    string
 }
 
 func LoadConfig() *Config {
@@ -43,6 +44,7 @@ func LoadConfig() *Config {
 		TLSCertFile:      getEnv("TLS_CERT_FILE", ""),
 		TLSKeyFile:       getEnv("TLS_KEY_FILE", ""),
 		TLSClientCAFile:  getEnv("TLS_CLIENT_CA_FILE", ""),
+		QRGateClients:    getEnv("QR_GATE_CLIENTS", "[]"),
 	}
 }
 

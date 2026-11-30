@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/rs/zerolog/log"
@@ -33,11 +34,17 @@ func main() {
 		}
 	}()
 
+	if err := configureQRVerification(server); err != nil {
+		log.Fatal().Err(err).Msg("Failed to configure QR verification")
+		return
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	workerDone := make(chan struct{})
-	go func() { defer close(workerDone); runEdgeRelay(ctx, server.EdgeRelay) }()
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() { defer workers.Done(); runEdgeRelay(ctx, server.EdgeRelay) }()
+	go func() { defer workers.Done(); runQRNonceCleanup(ctx, server.QRNonceMaintenance) }()
 	server.ApiService.Start(ctx)
 	cancel()
-	<-workerDone
+	workers.Wait()
 }

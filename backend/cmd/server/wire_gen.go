@@ -102,8 +102,10 @@ var (
 // wire.go:
 
 type Server struct {
-	Config     *config.Config
-	ApiService *api.Service
-	Postgres   *gorm.DB
-	EdgeRelay  *usecase.EdgeService
+	Config             *config.Config
+	ApiService         *api.Service
+	Postgres           *gorm.DB
+	EdgeRelay          *usecase.EdgeService
+	QRVerification     usecase.IQrVerification
+	QRNonceMaintenance usecase.QRNonceMaintenance
 }
