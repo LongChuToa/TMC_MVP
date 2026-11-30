@@ -16,3 +16,13 @@ type RotateQRCredentialRequest struct {
 type RotateQRCredentialResponse struct {
 	KeyID string `json:"key_id"`
 }
+
+type DynamicQRPayload struct {
+	Version    int    `json:"version" binding:"required,oneof=1"`
+	EmployeeID string `json:"employee_id" binding:"required,uuid"`
+	KeyID      string `json:"key_id" binding:"required"`
+	IssuedAt   int64  `json:"issued_at" binding:"required"`
+	ExpiresAt  int64  `json:"expires_at" binding:"required"`
+	Nonce      string `json:"nonce" binding:"required"`
+	Signature  string `json:"signature" binding:"required"`
+}

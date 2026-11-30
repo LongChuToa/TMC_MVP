@@ -80,20 +80,6 @@ As HR, fetch the current employee ETag before each `POST /api/v1/employees/{id}/
 
 Credential revocation by `POST /api/v1/qr-credentials/{id}/revoke` uses a **credential UUID**, not the display key ID. That UUID is present in the trusted issuance/rotation event payload; metadata does not expose it. Use the returned device ID for the device-revocation walkthrough instead of guessing a credential ID.
 
-## Run automated API integration checks
-
-From the repository root:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1
-```
-
-This calls the actual API and PostgreSQL, checks Swagger CORS preflight, HR/admin RBAC and factory scope, employee creation/replay, stale updates, role grant/revoke/replay, account unlock, device binding uniqueness, metadata, rotation/replay, emergency issuance/replay, revocation and employee lifecycle/audit. It creates two fresh employees and terminates them on a successful run; rows and audit remain for inspection. It does not print credentials or token bodies. Failed runs may leave development employees for investigation.
-
-`go test ./...` without `TMC_INTEGRATION_URL` skips this external integration flow. To use another isolated development API, set `TMC_INTEGRATION_URL`, `SEED_PASSWORD` and optionally `TMC_SWAGGER_ORIGIN` and run `go test ./integration/qr -count=1 -v` from `backend/`.
-
-Tests of scanned QR expiry, invalid signatures, device/key validation and nonce replay at a gate are outside the current success criterion because no external validator exists. Backend metadata checks must not be reported as those gate tests passing.
-
 ## HTTPS and internal interfaces
 
 The provided local demo uses HTTP and Bearer tokens for admin/self-service APIs. Refresh/logout cookie checks require a correctly configured HTTPS environment: the API issues Secure cookies. If demonstrating those, allow the exact HTTPS Swagger origin in `CORS_ALLOWED_ORIGINS`, trust the server certificate in the browser, send credentials and copy `X-CSRF-Token` into the CSRF header as required by OpenAPI. Do not weaken cookie or CSRF protections for the demo.

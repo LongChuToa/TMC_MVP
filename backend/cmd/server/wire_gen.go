@@ -9,8 +9,12 @@ package main
 import (
 	"TMC_MVP/internal/config"
 	"TMC_MVP/internal/delivery/api"
-	"TMC_MVP/internal/delivery/api/handler/health"
+	"TMC_MVP/internal/delivery/api/handler"
+	"TMC_MVP/internal/infra/clock"
+	"TMC_MVP/internal/infra/identifier"
 	"TMC_MVP/internal/infra/postgres"
+	"TMC_MVP/internal/infra/security"
+	"TMC_MVP/internal/usecase"
 	"gorm.io/gorm"
 )
 
@@ -18,21 +22,82 @@ import (
 
 func InitializeServer() (*Server, error) {
 	configConfig := config.LoadConfig()
-	string2 := configConfig.AppPort
 	db, err := postgres.Connect(configConfig)
 	if err != nil {
 		return nil, err
 	}
 	healthChecker := postgres.NewHealthChecker(db)
-	handler := health.New(healthChecker)
-	service := api.NewService(string2, handler)
+	health := handler.NewHealthHandler(healthChecker)
+	unitOfWork, err := postgres.NewUnitOfWork(db)
+	if err != nil {
+		return nil, err
+	}
+	argon2id := _wireArgon2idValue
+	aesgcm := providePersonalData(configConfig)
+	uuid := _wireUUIDValue
+	system := _wireSystemValue
+	employeeDependencies := usecase.EmployeeDependencies{
+		Transactions: unitOfWork,
+		Passwords:    argon2id,
+		NationalIDs:  aesgcm,
+		Responses:    aesgcm,
+		IDs:          uuid,
+		Clock:        system,
+	}
+	employeeService := usecase.NewEmployeeService(employeeDependencies)
+	employeeHandler := handler.NewEmployeeHandler(employeeService)
+	accountDependencies := usecase.AccountDependencies{
+		Transactions: unitOfWork,
+		Responses:    aesgcm,
+		IDs:          uuid,
+		Clock:        system,
+	}
+	accountService := usecase.NewAccountService(accountDependencies)
+	accountHandler := handler.NewAccountHandler(accountService)
+	jwt := provideTokens(configConfig)
+	opaque := _wireOpaqueValue
+	authDependencies := usecase.AuthDependencies{
+		Transactions: unitOfWork,
+		Passwords:    argon2id,
+		Tokens:       jwt,
+		IDs:          uuid,
+		Secrets:      opaque,
+		Clock:        system,
+	}
+	authService := usecase.NewAuthService(authDependencies)
+	sessionHandler := handler.NewSessionHandler(authService, jwt)
+	internalEmployeeService := usecase.NewInternalEmployeeService(unitOfWork)
+	internalEmployeeHandler := handler.NewInternalEmployeeHandler(internalEmployeeService)
+	qrDependencies := usecase.QRDependencies{
+		Transactions: unitOfWork,
+		Responses:    aesgcm,
+		IDs:          uuid,
+		Secrets:      opaque,
+		Clock:        system,
+	}
+	qrService := usecase.NewQRService(qrDependencies)
+	qrHandler := handler.NewQRHandler(qrService)
+	edgeService := usecase.NewEdgeService(unitOfWork, uuid, system)
+	edgeHandler := handler.NewEdgeHandler(edgeService)
+	service, err := provideAPI(configConfig, health, employeeHandler, accountHandler, sessionHandler, internalEmployeeHandler, qrHandler, edgeHandler, jwt, uuid, system)
+	if err != nil {
+		return nil, err
+	}
 	server := &Server{
 		Config:     configConfig,
 		ApiService: service,
 		Postgres:   db,
+		EdgeRelay:  edgeService,
 	}
 	return server, nil
 }
+
+var (
+	_wireArgon2idValue = security.Argon2id{}
+	_wireUUIDValue     = identifier.UUID{}
+	_wireSystemValue   = clock.System{}
+	_wireOpaqueValue   = security.Opaque{}
+)
 
 // wire.go:
 
@@ -40,4 +105,5 @@ type Server struct {
 	Config     *config.Config
 	ApiService *api.Service
 	Postgres   *gorm.DB
+	EdgeRelay  *usecase.EdgeService
 }

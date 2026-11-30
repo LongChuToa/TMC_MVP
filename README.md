@@ -56,26 +56,6 @@ The system follows a modular architecture with a RESTful API and PostgreSQL data
 - **API:** REST, OpenAPI 3.0
 - **Deployment:** Docker, Docker Compose
 
-## Run the backend locally
-
-`backend/.env` is required and must be prepared manually. If it does not exist, create it using `backend/.env.example` as the template and fill all six secrets: POSTGRES_PASSWORD, DB_PASSWORD, JWT_SECRET_KEY, PII_ENCRYPTION_KEY, PII_INDEX_KEY and SEED_PASSWORD. Keep an existing `.env` with its database instead of replacing its credentials or encryption keys.
-
-The application and database admin passwords must differ and contain 12–1024 characters without surrounding whitespace or line breaks. JWT_SECRET_KEY must contain at least 32 random bytes; the two PII keys must be independent base64-encoded 32-byte values. SEED_PASSWORD must contain 12–1024 characters. The managed database uses the fixed internal connection settings shown in the example. No script generates `.env` for this workflow.
-
-Then start the stack from the repository root:
-
-```powershell
-docker compose --env-file backend/.env -f backend/compose.yaml up -d --build --wait
-```
-
-The API is available at [http://localhost:5000](http://localhost:5000), or the APP_PORT in `.env`. The stack creates PostgreSQL and its network, applies V001–V006, and seeds the development accounts. It requires no local Go installation or external database. Missing `.env` stops Compose, even with existing configuration volumes or environment variables; invalid/missing secrets stop initialization. Startup never generates replacement secrets.
-
-Log in as `an.nguyen` (SYS_ADMIN), `binh.tran` (HR_STAFF), or `tmc-bd-0412` (EMPLOYEE), using SEED_PASSWORD from `backend/.env`. Secret values are not printed in startup logs. The API connects as limited role `tmc_app`; init derives separate service files from `.env` so the API does not receive the admin password, and PostgreSQL does not receive JWT/PII keys. PostgreSQL is not published to the host. The default CORS origins are localhost and 127.0.0.1 on port 5173.
-
-Keep `backend/.env` and all four project volumes (`pgdata`, `app-config`, `database-config`, `postgres-config`) together. Every startup validates `.env` against the persisted credentials/keys, applies pending migrations and skips completed initial seeding. Replacing secrets without explicit rotation is rejected. `docker compose --env-file backend/.env -f backend/compose.yaml down` preserves the volumes; adding `-v` resets this stack's data, while `.env` remains on the host. Existing manually prepared databases and the integration stack are separate environments; this command does not import them.
-
-The Compose startup order is configuration → PostgreSQL TCP readiness → migration → initial seed → API. Migration filenames and checksums are recorded in `tmc_bootstrap.migrations`; changing an applied migration stops startup. If initialization fails after the seed transaction commits but before its completion marker is saved, the next attempt can rerun that repeatable development seed. The container healthcheck calls `/health/ready` and detects database outages.
-
 ## Try the API with Swagger
 
 From the repository root with Docker running:
@@ -87,7 +67,7 @@ docker compose --env-file backend/integration/.env -f backend/integration/compos
 
 Open [Swagger UI](http://localhost:8080) and use the local API server at `http://localhost:5100`. The isolated environment migrates and seeds its own database. Follow [the admin and employee walkthrough](docs/SWAGGER_FLOW.md) for login, permissions, registration and QR credential metadata. Creating a QR image or implementing a validator is outside this backend workflow.
 
-Run its API integration checks with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1`. Keep the generated, git-ignored `backend/integration/.env` for later starts; preparation is only needed once.
+Keep the generated, git-ignored `backend/integration/.env` for later starts; preparation is only needed once.
 
 ## Architecture
 
@@ -100,6 +80,24 @@ The module consists of the following components:
 The backend is a Go/Gin modular monolith that exposes REST APIs for employees, accounts, roles, devices and QR credentials. JWT authentication and factory-scoped RBAC protect business operations; changes, audit records and outbox events are committed together.
 
 Code is organized into domain, use case, API delivery and infrastructure layers under `backend/internal/`. `backend/cmd/server/` starts the API and Edge event relay; `backend/cmd/seed-users/` prepares development accounts.
+
+```text
+backend/internal/
+  config/                    environment configuration
+  delivery/api/
+    dto/                     public JSON contracts
+    handler/                 one handler file per feature
+    middleware/              Bearer, CORS, CSRF, mTLS and request context
+    request/, response/      shared HTTP parsing and error handling
+  domain/                    entities and repository contracts
+  usecase/                   feature services, models, ports and shared workflows
+  infra/
+    postgres/                database connection, transaction and SQL adapters
+    security/                password, JWT, opaque token and encryption adapters
+    clock/, identifier/      time and UUID adapters
+```
+
+Google Wire constructs the server's services, handlers and shared dependencies from `backend/cmd/server/wire.go`. `providers.go` supplies configured security adapters and registers the HTTP routes/TLS listener; `relay.go` runs the Edge publisher. To regenerate the checked-in `wire_gen.go` after changing constructors, run `go generate ./cmd/server` from `backend/`. GORM remains the database connection adapter; repositories execute SQL within the same `database/sql` transaction. Domain entities and HTTP DTOs keep separate contracts.
 
 The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads, and an external validator handles verification and nonce replay checks.
 

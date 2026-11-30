@@ -2,7 +2,7 @@
 
 This brief covers the REST API that the M1 service exposes on top of the `user_qr` schema. Every endpoint maps to a use case (UC‑xx) in `backend/db/queries/repository_queries.sql`.
 
-The backend implements all 24 operations below: 15 User Management operations and 9 Device/QR/Edge operations, plus the UC-16 outbox relay. The detailed request/response contract is [OpenAPI](../openapi.yaml).
+The backend implements all 23 operations below: 14 User Management operations and 9 Device/QR/Edge operations, plus the UC-16 outbox relay. The detailed request/response contract is [OpenAPI](../openapi.yaml).
 
 ## Conventions
 
@@ -30,7 +30,6 @@ The backend implements all 24 operations below: 15 User Management operations an
 | `PATCH /api/v1/employees/{id}` | `employee:update` | 04 | `If-Match` required. Only full_name, work_email, phone_number, national_id, department, job_title, shift_code and hr_external_id are mutable. Omitted fields are preserved; null clears nullable fields. Rejects unknown fields and updates to TERMINATED employees. |
 | `POST /api/v1/employees/{id}/status` | `employee:change_status` | 05 | Body `{status, reason, terminated_on?}`. Reason is required, max 255 characters. terminated_on is required only for TERMINATED and cannot precede hired_on. Applies the cascades in DATABASE_DESIGN §6.2. |
 | `GET /api/v1/employees/{id}/audit?cursor=&limit=` | `audit:read` | 17 | |
-| `GET /api/v1/me/profile` | `profile:read_self` | — | Resolves the employee from the JWT account; no directory permission is required. Returns the Employee representation and ETag. PII still requires scoped `employee:read_pii`. ACTIVE accounts with ACTIVE or ON_LEAVE employees may read their profile. |
 
 ### Phone and QR (self-service from the Employee PWA)
 
@@ -71,7 +70,7 @@ Internal endpoint middleware requires a client certificate in a transport-verifi
 ## QR and Edge implementation
 
 - This MVP covers user and QR credential management and downstream data interfaces. It does not implement QR validation or consumed-nonce storage. The shared signing, nonce and lifetime contract is specified in [QR_CONTRACT.md](../QR_CONTRACT.md), with a signed fixture in [qr-v1-vector.json](../contracts/qr-v1-vector.json).
-- The `usermanagement/qr` and `usermanagement/edgesync` use cases share the existing model, port, transaction, permission, audit and encrypted replay workflows. HTTP adapters live in `handler/qr` and `handler/edgesync`; PostgreSQL adapters remain in the existing repository package.
+- The QR and Edge services live in `usecase/qr.go` and `usecase/edgesync.go`, alongside their models, ports, permission, audit and encrypted replay workflows. HTTP adapters are `delivery/api/handler/qr.go` and `edgesync.go`. SQL adapters, the connection and the transaction boundary share `infra/postgres/`; Wire constructs the server dependencies in `cmd/server/wire.go`.
 - Device enrollment, replacement, rotation, emergency issuance and administrative revocation serialize on the employee row, alongside suspension/termination. An ACTIVE employee is required for self-service mutations; ON_LEAVE may still read existing usable credential metadata. Each employee has at most one ACTIVE device and credential.
 - Public keys and optional fingerprints are canonical standard-base64 encodings of exactly 32 bytes. Enrollment creates a 90-day credential with fixed QR TTL 30 seconds. Rotation accepts an expired ACTIVE credential if its device remains ACTIVE, revokes the old key's emergency tokens and registers a fresh public key. The PWA creates and retains the private key.
 - At most five unexpired ISSUED emergency tokens may exist per employee. Their validity ends at the earlier of 72 hours or the credential expiry. Raw secrets appear only in the issuance/replay response; the database stores SHA-256 hashes and an encrypted replay envelope. Events contain hashes, never raw tokens.
@@ -184,4 +183,4 @@ EdgeFeedReader            eventsAfter(factory, feedSeq, limit)
 UnitOfWork                run(tx -> ...) in one transaction
 ```
 
-The implemented services live in `backend/internal/usecase/usermanagement/{employees,accounts,authentication,internalemployee,seeding,qr,edgesync}` and depend on application ports and domain types. PostgreSQL implementations extend the existing repository package, including `devices.go`, `credentials.go`, `emergency_tokens.go` and the Edge adapter. Command/HTTP composition supplies concrete adapters. The separate `backend/cmd/seed-users` command uses the same UnitOfWork and security adapters without introducing SQL or framework dependencies into the use case.
+The implemented services live in `backend/internal/usecase/`, with one feature file for employees, accounts, authentication, internal employee reads, seeding, QR and Edge sync. They depend on application ports and domain types. PostgreSQL implementations live in `backend/internal/infra/postgres/`, grouped into employee, account, QR and Edge adapters. Wire supplies concrete adapters to server services and handlers. The separate `backend/cmd/seed-users` command uses the same UnitOfWork and security adapters without introducing SQL or framework dependencies into the use case.

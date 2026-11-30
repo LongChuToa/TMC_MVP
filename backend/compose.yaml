@@ -1,94 +1,26 @@
 name: tmc-backend
 
-x-tools: &tools
-  build:
-    context: .
-    dockerfile: Dockerfile
-    target: tools
-
 services:
-  init:
-    <<: *tools
-    command: ["/app/compose-bootstrap", "init"]
-    env_file:
-      - path: .env
-        required: true
-    volumes:
-      - type: bind
-        source: ./.env
-        target: /run/tmc/source.env
-        read_only: true
-        bind:
-          create_host_path: false
-      - app-config:/run/tmc/app
-      - database-config:/run/tmc/database
-      - postgres-config:/run/tmc/postgres
-
-  postgres:
-    image: postgres:16
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: tmc
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD_FILE: /run/tmc/postgres/password
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - postgres-config:/run/tmc/postgres:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres -d tmc"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-      start_period: 10s
-    depends_on:
-      init:
-        condition: service_completed_successfully
-
-  migrate:
-    <<: *tools
-    command: ["/app/compose-bootstrap", "migrate"]
-    environment:
-      TMC_CONFIG_FILE: /run/tmc/database/admin.env
-    volumes:
-      - app-config:/run/tmc/app:ro
-      - database-config:/run/tmc/database:ro
-      - ./db/migrations:/migrations:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  seed:
-    <<: *tools
-    command: ["/app/compose-bootstrap", "seed"]
-    environment:
-      TMC_CONFIG_FILE: /run/tmc/app/runtime.env
-    volumes:
-      - app-config:/run/tmc/app:ro
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-
   backend:
+    image: tmc-backend:local
     build:
       context: .
       dockerfile: Dockerfile
-      target: runtime
-    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
     environment:
-      TMC_CONFIG_FILE: /run/tmc/app/runtime.env
       APP_PORT: "5000"
       GIN_MODE: release
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      DB_HOST: tmc-pg
+      DB_PORT: "5432"
+      DATABASE_URL: ${DATABASE_URL:-}
     ports:
       - "127.0.0.1:${APP_PORT:-5000}:5000"
-    volumes:
-      - app-config:/run/tmc/app:ro
-    depends_on:
-      seed:
-        condition: service_completed_successfully
+    networks:
+      - database
 
-volumes:
-  pgdata:
-  app-config:
-  database-config:
-  postgres-config:
+networks:
+  database:
+    external: true
+    name: ${DB_DOCKER_NETWORK:-db_default}

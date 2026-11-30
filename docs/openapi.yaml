@@ -27,7 +27,7 @@ info:
     - Request IDs are UUIDs and are generated when omitted.
     - Refresh/logout retain optional Origin validation and require the signed
       CSRF cookie/header proof when a correctly formatted refresh cookie is present.
-    - All 24 documented operations are implemented, including Device/QR/Edge.
+    - All 23 documented operations are implemented, including Device/QR/Edge.
       An outbox relay publishes events every two seconds.
     - QR credentials have a 90-day lifetime. Emergency tokens expire after at
       most 72 hours and never outlive their credential. At most five are live.
@@ -68,8 +68,6 @@ tags:
     description: Employee lifecycle and employee directory operations.
   - name: Employee Audit
     description: Employee audit history.
-  - name: Self-service Profile
-    description: Profile of the authenticated employee.
   - name: Self-service Devices
     description: Device enrollment for the authenticated employee.
   - name: Self-service QR Credentials
@@ -535,43 +533,6 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
 
-  /api/v1/me/profile:
-    get:
-      tags: [Self-service Profile]
-      summary: Get the authenticated employee profile
-      description: |
-        Requires profile:read_self for the authenticated employee's factory.
-        The employee is resolved from the JWT subject; no employee ID is accepted.
-        An ACTIVE account and an ACTIVE or ON_LEAVE employee are required.
-        Returns the Employee representation and its quoted version in ETag.
-        Phone, work email and national ID remain omitted without scoped
-        employee:read_pii, following the existing profile projection policy.
-      operationId: getMyProfile
-      parameters:
-        - $ref: '#/components/parameters/RequestId'
-      responses:
-        '200':
-          description: The authenticated employee profile.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-            X-Request-Id:
-              $ref: '#/components/headers/RequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Employee'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
-        '404':
-          $ref: '#/components/responses/NotFoundError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-
   /api/v1/me/devices:
     post:
       tags: [Self-service Devices]
@@ -623,18 +584,28 @@ paths:
                 not_after: '2027-03-17T00:00:00Z'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
-          $ref: '#/components/responses/ForbiddenError'
-        '404':
-          $ref: '#/components/responses/NotFoundError'
+          description: Caller is not eligible for self-service registration or employee is not active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: EMPLOYEE_NOT_ACTIVE
+                  message: Employee is not active.
+                  request_id: 11111111-0000-4000-8000-000000000001
         '409':
-          $ref: '#/components/responses/QrWriteConflict'
-        '422':
-          $ref: '#/components/responses/IdempotencyConflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Device is already bound to another employee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: DEVICE_ALREADY_BOUND
+                  message: This phone is registered to another employee. Contact HR.
+                  request_id: 11111111-0000-4000-8000-000000000001
 
   /api/v1/me/qr-credential:
     get:
@@ -656,16 +627,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QrCredentialMetadata'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/me/qr-credential/rotate:
     post:
@@ -698,18 +663,10 @@ paths:
                 $ref: '#/components/schemas/RotateQrCredentialResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
-        '409':
-          $ref: '#/components/responses/QrWriteConflict'
-        '422':
-          $ref: '#/components/responses/IdempotencyConflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/me/emergency-tokens:
     post:
@@ -746,20 +703,19 @@ paths:
                 $ref: '#/components/schemas/IssueEmergencyTokensResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
-        '404':
-          $ref: '#/components/responses/NotFoundError'
-        '409':
-          $ref: '#/components/responses/QrWriteConflict'
-        '422':
-          $ref: '#/components/responses/IdempotencyConflict'
         '429':
-          $ref: '#/components/responses/TooManyTokens'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Emergency token issuance limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: TOO_MANY_TOKENS
+                  message: The maximum number of emergency tokens has been reached.
+                  request_id: 11111111-0000-4000-8000-000000000001
 
   /api/v1/devices/{id}:
     delete:
@@ -779,20 +735,10 @@ paths:
           headers:
             X-Request-Id:
               $ref: '#/components/headers/RequestId'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
-        '409':
-          $ref: '#/components/responses/QrWriteConflict'
-        '422':
-          $ref: '#/components/responses/IdempotencyConflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/qr-credentials/{id}/revoke:
     post:
@@ -809,20 +755,10 @@ paths:
           headers:
             X-Request-Id:
               $ref: '#/components/headers/RequestId'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
-        '409':
-          $ref: '#/components/responses/QrWriteConflict'
-        '422':
-          $ref: '#/components/responses/IdempotencyConflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/accounts/{id}/roles:
     post:
@@ -1029,14 +965,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EdgeSnapshot'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
   /internal/v1/edge/{factory}/events:
     get:
@@ -1079,16 +1009,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EdgeEventPage'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
-        '404':
-          $ref: '#/components/responses/NotFoundError'
         '410':
-          $ref: '#/components/responses/CursorExpired'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: The cursor is older than the retained events; reload the snapshot.
 
   /internal/v1/edge/{factory}/emergency-token-usage:
     post:
@@ -1136,14 +1058,6 @@ paths:
               $ref: '#/components/headers/RequestId'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
-        '404':
-          $ref: '#/components/responses/NotFoundError'
-        '409':
-          $ref: '#/components/responses/ConcurrentUpdate'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 
 components:
   securitySchemes:
@@ -1334,33 +1248,6 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     AccountStateConflict:
       description: "Disabled accounts and terminated employees cannot be unlocked; concurrent updates may also require retry."
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    QrWriteConflict:
-      description: |
-        Device fingerprint or signing key is already registered, or a concurrent
-        update must be retried. Codes include DEVICE_ALREADY_BOUND,
-        KEY_ALREADY_REGISTERED and CONCURRENT_UPDATE.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    ConcurrentUpdate:
-      description: Concurrent update; retry the request (CONCURRENT_UPDATE).
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    TooManyTokens:
-      description: Emergency token issuance would exceed five live tokens (TOO_MANY_TOKENS).
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    CursorExpired:
-      description: Event cursor has expired; reload the factory snapshot (CURSOR_EXPIRED).
       content:
         application/json:
           schema:

@@ -5,13 +5,16 @@ import "time"
 type Platform string
 
 const (
-	PlatformWebPWA Platform = "WEB_PWA"
+	PlatformWebPWA  Platform = "WEB_PWA"
+	PlatformAndroid Platform = "ANDROID"
+	PlatformIOS     Platform = "IOS"
 )
 
 type Status string
 
 const (
-	StatusActive Status = "ACTIVE"
+	StatusActive  Status = "ACTIVE"
+	StatusRevoked Status = "REVOKED"
 )
 
 type Device struct {
