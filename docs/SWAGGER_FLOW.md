@@ -80,28 +80,6 @@ As HR, fetch the current employee ETag before each `POST /api/v1/employees/{id}/
 
 Credential revocation by `POST /api/v1/qr-credentials/{id}/revoke` uses a **credential UUID**, not the display key ID. That UUID is present in the trusted issuance/rotation event payload; metadata does not expose it. Use the returned device ID for the device-revocation walkthrough instead of guessing a credential ID.
 
-## Run automated API integration checks
-
-From the repository root:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1
-```
-
-This calls the actual API and PostgreSQL, checks Swagger CORS preflight, HR/admin RBAC and factory scope, employee creation/replay, stale updates, role grant/revoke/replay, account unlock, device binding uniqueness, metadata, rotation/replay, emergency issuance/replay, revocation and employee lifecycle/audit. Public boundary checks also cover authentication on every protected public route, malformed input and account lockout/unlock. These tests create fresh employees and terminate them after successful checks; rows and audit remain for inspection. They do not print credentials or token bodies. Failed runs may leave development employees for investigation.
-
-To build/start the isolated stack and test all **25 registered endpoints**, including HTTPS refresh/logout and the five mTLS internal routes:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/full-test.ps1
-```
-
-This reuses `integration/.env` (or creates it when absent), reruns development seeding, and runs `go test ./... -count=1 -v` against real PostgreSQL. It creates a temporary CA, server and client certificate, with a separate HTTPS API on port 5101 (`-TlsPort` changes it). Clients verify the server certificate against that CA. Checks include Secure/HttpOnly/SameSite cookies, CSRF rejection, refresh rotation/reuse, logout, internal certificate requirements, snapshot/feed factory isolation, emergency usage/replay and direct credential revocation. The HTTPS container and certificate files are removed afterwards; the HTTP API and database remain running. The shorter `test.ps1` command skips HTTPS/mTLS tests unless their environment is supplied.
-
-`go test ./...` without `TMC_INTEGRATION_URL` skips this external integration flow. To use another isolated development API, set `TMC_INTEGRATION_URL`, `SEED_PASSWORD` and optionally `TMC_SWAGGER_ORIGIN` and run `go test ./integration/qr -count=1 -v` from `backend/`.
-
-Tests of scanned QR expiry, invalid signatures, device/key validation and nonce replay at a gate are outside the current success criterion because no external validator exists. Backend metadata checks must not be reported as those gate tests passing.
-
 ## HTTPS and internal interfaces
 
 The provided local demo uses HTTP and Bearer tokens for admin/self-service APIs. Refresh/logout cookie checks require a correctly configured HTTPS environment: the API issues Secure cookies. If demonstrating those, allow the exact HTTPS Swagger origin in `CORS_ALLOWED_ORIGINS`, trust the server certificate in the browser, send credentials and copy `X-CSRF-Token` into the CSRF header as required by OpenAPI. Do not weaken cookie or CSRF protections for the demo.

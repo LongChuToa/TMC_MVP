@@ -76,3 +76,43 @@ func CanTransition(from, to employee.Status) bool {
 
 func ValidFactoryCode(value string) bool { return factoryPattern.MatchString(value) }
 func ValidRoleCode(value string) bool    { return rolePattern.MatchString(value) }
+
+func applyEmployeePatch(e *employee.Employee, patch map[string]*string) (*string, map[string]any, error) {
+	var nationalID *string
+	changes := map[string]any{}
+	for name, value := range patch {
+		switch name {
+		case "full_name":
+			if value == nil {
+				return nil, nil, fault.Validation("full_name cannot be null.")
+			}
+			e.FullName = *value
+		case "work_email":
+			e.WorkEmail = value
+		case "phone_number":
+			e.PhoneNumber = value
+		case "national_id":
+			nationalID = value
+		case "department":
+			e.Department = value
+		case "job_title":
+			e.JobTitle = value
+		case "shift_code":
+			e.ShiftCode = value
+		case "hr_external_id":
+			e.HRExternalID = value
+		default:
+			return nil, nil, fault.Validation("Unknown or immutable profile field: " + name)
+		}
+		switch name {
+		case "full_name", "work_email", "phone_number", "national_id", "hr_external_id":
+			changes[name] = "***masked***"
+		default:
+			changes[name] = map[string]any{"to": value}
+		}
+	}
+	if err := ValidateProfile(e, nationalID); err != nil {
+		return nil, nil, err
+	}
+	return nationalID, changes, nil
+}

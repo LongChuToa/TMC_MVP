@@ -67,7 +67,7 @@ docker compose --env-file backend/integration/.env -f backend/integration/compos
 
 Open [Swagger UI](http://localhost:8080) and use the local API server at `http://localhost:5100`. The isolated environment migrates and seeds its own database. Follow [the admin and employee walkthrough](docs/SWAGGER_FLOW.md) for login, permissions, registration and QR credential metadata. Creating a QR image or implementing a validator is outside this backend workflow.
 
-Run its API integration checks with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/test.ps1`. Keep the generated, git-ignored `backend/integration/.env` for later starts; preparation is only needed once.
+Keep the generated, git-ignored `backend/integration/.env` for later starts; preparation is only needed once.
 
 ## Architecture
 
@@ -98,8 +98,6 @@ backend/internal/
 ```
 
 Google Wire constructs the server's services, handlers and shared dependencies from `backend/cmd/server/wire.go`. `providers.go` supplies configured security adapters and registers the HTTP routes/TLS listener; `relay.go` runs the Edge publisher. To regenerate the checked-in `wire_gen.go` after changing constructors, run `go generate ./cmd/server` from `backend/`. GORM remains the database connection adapter; repositories execute SQL within the same `database/sql` transaction. Domain entities and HTTP DTOs keep separate contracts.
-
-Run all API integration checks, including HTTPS sessions and internal mTLS, with `powershell -NoProfile -ExecutionPolicy Bypass -File backend/integration/full-test.ps1` from the repository root. The runner builds the current source and prepares the isolated development database.
 
 The API returns QR credential metadata and provides public-key snapshots/events to downstream services. Client applications generate signed QR payloads, and an external validator handles verification and nonce replay checks.
 
