@@ -173,6 +173,25 @@ func (r *emergencyTokenRepository) FindLiveByEmployeeID(ctx context.Context, id 
 	}
 	return items, translate(rows.Err())
 }
+
+// Include every live token first, then recent history. Never return raw secrets.
+func (r *emergencyTokenRepository) RecentByEmployeeID(ctx context.Context, id string, at time.Time) ([]emergencytoken.EmergencyToken, error) {
+	rows, err := r.tx.QueryContext(ctx, `SELECT `+emergencyColumns+` FROM user_qr.emergency_tokens
+ WHERE employee_id=$1 ORDER BY (status='ISSUED' AND valid_until>$2) DESC,issued_at DESC,token_id LIMIT 100`, id, at)
+	if err != nil {
+		return nil, translate(err)
+	}
+	defer rows.Close()
+	items := []emergencytoken.EmergencyToken{}
+	for rows.Next() {
+		t, err := scanEmergency(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *t)
+	}
+	return items, translate(rows.Err())
+}
 func (r *emergencyTokenRepository) MarkUsed(ctx context.Context, id, factoryID string, at time.Time) error {
 	_, err := r.tx.ExecContext(ctx, `UPDATE user_qr.emergency_tokens SET status='USED',used_at=$3,used_at_factory_id=$2 WHERE token_id=$1 AND status='ISSUED'`, id, factoryID, at)
 	return translate(err)

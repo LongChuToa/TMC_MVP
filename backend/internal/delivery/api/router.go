@@ -58,6 +58,7 @@ type QRRoutes interface {
 	Get(*gin.Context)
 	Rotate(*gin.Context)
 	IssueEmergency(*gin.Context)
+	EmergencyStatus(*gin.Context)
 	RevokeDevice(*gin.Context)
 	RevokeCredential(*gin.Context)
 }
@@ -125,6 +126,7 @@ func (s *Service) RegisterQRManagement(qr QRRoutes, edge EdgeRoutes, bearer gin.
 	api.GET("/me/qr-credential", qr.Get)
 	api.POST("/me/qr-credential/rotate", qr.Rotate)
 	api.POST("/me/emergency-tokens", qr.IssueEmergency)
+	api.GET("/me/emergency-tokens", qr.EmergencyStatus)
 	api.DELETE("/devices/:id", qr.RevokeDevice)
 	api.POST("/qr-credentials/:id/revoke", qr.RevokeCredential)
 

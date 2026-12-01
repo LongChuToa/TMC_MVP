@@ -93,7 +93,7 @@ export function gateReading(status: EmployeeStatus): { allowed: boolean; text: s
     case "ACTIVE":
       return {
         allowed: true,
-        text: "Cổng có thể cho vào nếu khóa QR còn hiệu lực. Việc quét xảy ra trên Edge, không đi qua màn hình này.",
+        text: "Cổng có thể cho vào nếu khóa QR còn hiệu lực.",
       }
     case "ON_LEAVE":
       return {

@@ -1,0 +1,58 @@
+map $http_x_forwarded_proto $public_scheme {
+    default $scheme;
+    https https;
+}
+
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_upstream ${API_UPSTREAM};
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Only the employee app's public API is reachable through this origin.
+    location ~ ^/api/v1/(auth/(login|refresh|logout)|me/(profile|session|devices|qr-credential(/rotate)?|emergency-tokens))$ {
+        proxy_pass $api_upstream$request_uri;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $public_scheme;
+        proxy_set_header X-Request-Id $http_x_request_id;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 20s;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+    location /api { return 404; }
+    location /internal { return 404; }
+    location ~ /\. { return 404; }
+
+    location /assets/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options nosniff always;
+    }
+    location = /sw.js {
+        try_files $uri =404;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Service-Worker-Allowed "/";
+    }
+    location = /manifest.webmanifest {
+        try_files $uri =404;
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+    }
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

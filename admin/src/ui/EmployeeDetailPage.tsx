@@ -78,7 +78,7 @@ export function EmployeeDetailPage() {
         <>
           <header className="page-head">
             <div>
-              <p className="eyebrow">{factoryName(employee.factory_code)} · phiên bản {etag}</p>
+              <p className="eyebrow">{factoryName(employee.factory_code)}</p>
               <h1>{employee.full_name ?? employee.employee_code}</h1>
               <p className="sub">
                 {employee.employee_code}
@@ -96,29 +96,15 @@ export function EmployeeDetailPage() {
                 <Fact label="Ca" value={employee.shift_code} />
                 <Fact label="Ngày vào" value={employee.hired_on} />
                 <Fact label="Ngày nghỉ việc" value={employee.terminated_on || "—"} />
-                <Fact label="Họ tên" value={employee.full_name ?? "Không được trả về"} />
-                <Fact label="Email" value={employee.work_email ?? "Không được trả về"} />
-                <Fact label="Điện thoại" value={employee.phone_number ?? "Không được trả về"} />
-                <Fact label="CCCD" value={employee.national_id ?? "Không được trả về"} />
+                <Fact label="Họ tên" value={employee.full_name} />
+                <Fact label="Email" value={employee.work_email} />
+                <Fact label="Điện thoại" value={employee.phone_number} />
+                <Fact label="CCCD" value={employee.national_id} />
               </dl>
               {allows(principal, "employee:update", employee.factory_code) && employee.status !== "TERMINATED" ? (
                 <Link className="text-link" to={`/employees/${employee.employee_id}/edit`}>
                   Sửa hồ sơ
                 </Link>
-              ) : null}
-              {api.capabilities.canSimulateConflict && allows(principal, "employee:update") ? (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    if (!token) return
-                    void api.simulateExternalUpdate(employee.employee_id, token).then(() => {
-                      setNotice("Đã có một phiên khác sửa hồ sơ này. ETag trên màn hình vẫn là bản cũ. Lệnh tiếp theo sẽ bị từ chối.")
-                    })
-                  }}
-                >
-                  Giả lập người khác vừa sửa
-                </button>
               ) : null}
             </section>
             <StatusPanel
@@ -215,7 +201,6 @@ function StatusPanel({
   return (
     <section className="panel">
       <h2>Đổi trạng thái</h2>
-      <p className="hint">Lệnh gửi kèm ETag {etag}. Nếu version không khớp, server trả 409 và không ghi gì.</p>
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -285,7 +270,7 @@ function AccountPanel({ employee, onChanged }: { employee: Employee; onChanged: 
     return (
       <section className="panel">
         <h2>Tài khoản</h2>
-        <p className="hint">Phản hồi chưa có account_id, nên cổng chưa mở khóa hoặc gán role từ hồ sơ này.</p>
+        <p className="hint">Chưa có thông tin tài khoản đăng nhập.</p>
       </section>
     )
   }
@@ -366,7 +351,7 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
     <section className="panel">
       <h2>Role</h2>
       {!api.capabilities.listsRoleGrants ? (
-        <p className="hint">API công khai có lệnh gán và gỡ, chưa có lệnh liệt kê. Danh sách dưới đây chỉ gồm role vừa gán trong phiên này.</p>
+        <p className="hint">Danh sách hiển thị các quyền được cập nhật trong phiên này.</p>
       ) : null}
       <ul className="grants">
         {grants.map((grant) => (
@@ -520,7 +505,6 @@ function AuditPanel({ employeeId, factoryCode }: { employeeId: string; factoryCo
             </div>
             <p>{[item.actor_role, item.reason].filter(Boolean).join(" · ") || "—"}</p>
             {describeChanges(item.changes) ? <p className="changes">{describeChanges(item.changes)}</p> : null}
-            {!item.action && !item.occurred_at ? <pre>{JSON.stringify(item, null, 2)}</pre> : null}
           </li>
         ))}
       </ul>

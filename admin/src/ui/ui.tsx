@@ -10,7 +10,6 @@ export function ErrorBanner({ error }: { error: unknown }) {
   }
   return (
     <p className="banner bad" role="alert">
-      <strong>{error.code}</strong>
       <span>{error.message}</span>
     </p>
   )

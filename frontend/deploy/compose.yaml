@@ -1,0 +1,30 @@
+name: tmc-employee-pwa
+
+services:
+  employee:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: ${API_UPSTREAM:-http://backend:5000}
+    ports:
+      - "127.0.0.1:${PWA_LOCAL_PORT:-5180}:80"
+    networks:
+      - default
+      - backend
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://employee:80"]
+    depends_on:
+      employee:
+        condition: service_healthy
+    networks:
+      - default
+
+networks:
+  backend:
+    external: true
+    name: ${BACKEND_NETWORK:-tmc-qr-integration_default}

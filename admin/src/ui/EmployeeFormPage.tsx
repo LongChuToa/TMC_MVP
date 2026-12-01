@@ -91,14 +91,14 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
       </p>
       <header className="page-head">
         <div>
-          <p className="eyebrow">{mode === "create" ? "Tạo hồ sơ và tài khoản" : `Sửa · ETag ${etag}`}</p>
+          {mode === "create" ? <p className="eyebrow">Tạo hồ sơ và tài khoản</p> : null}
           <h1>{mode === "create" ? "Nhân viên mới" : "Sửa hồ sơ"}</h1>
         </div>
       </header>
       <p className="lede">
         {mode === "create"
-          ? "Một lệnh tạo hồ sơ, tài khoản đăng nhập và role Công nhân. Ca làm việc là mã do module quản trị hệ thống sở hữu; cổng này chỉ ghi mã đó lên hồ sơ."
-          : "Mã nhân viên và nhà máy không đổi ở lệnh này. Nếu người khác vừa sửa, server từ chối và cổng tải lại bản mới."}
+          ? "Tạo hồ sơ và tài khoản đăng nhập cho nhân viên."
+          : "Mã nhân viên, nhà máy và ngày vào làm không thể thay đổi."}
       </p>
       <form
         className="stack-form"

@@ -741,6 +741,29 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/me/emergency-tokens:
+    get:
+      tags: [Self-service QR Credentials]
+      summary: Read my emergency token metadata and remaining capacity
+      description: |
+        Returns all live tokens first, followed by recent history, up to 100 rows.
+        Scoped to the authenticated employee. Raw token secrets are never returned.
+        token_hash is lowercase hexadecimal SHA-256 of the raw UTF-8 token, allowing
+        the client to reconcile its local tokens with authoritative status/expiry.
+        This endpoint does not change existing issuance responses or replay formats.
+      operationId: getMyEmergencyTokenStatus
+      responses:
+        '200':
+          description: Server time, live count, remaining capacity and token metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmergencyTokenStatusPage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     post:
       tags: [Emergency Tokens]
       summary: Issue emergency tokens
@@ -2082,6 +2105,41 @@ components:
             type: string
           maxItems: 5
       additionalProperties: true
+
+    EmergencyTokenStatusPage:
+      type: object
+      required: [server_time, live_count, available_slots, items]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+        live_count:
+          type: integer
+          minimum: 0
+          maximum: 5
+        available_slots:
+          type: integer
+          minimum: 0
+          maximum: 5
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [token_id, token_hash, status, expires_at]
+            properties:
+              token_id:
+                type: string
+                format: uuid
+              token_hash:
+                type: string
+                pattern: '^[0-9a-f]{64}$'
+              status:
+                type: string
+                enum: [ISSUED, USED, REVOKED, EXPIRED]
+              expires_at:
+                type: string
+                format: date-time
 
     GrantRoleRequest:
       type: "object"

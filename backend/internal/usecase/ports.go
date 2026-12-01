@@ -58,6 +58,7 @@ type CredentialRepository interface {
 type EmergencyTokenRepository interface {
 	emergencytoken.Repository
 	RevokeEmployee(context.Context, string, time.Time) ([]RevokedToken, error)
+	RecentByEmployeeID(context.Context, string, time.Time) ([]emergencytoken.EmergencyToken, error)
 }
 
 type EdgeRepository interface {

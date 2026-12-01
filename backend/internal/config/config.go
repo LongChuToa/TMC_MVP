@@ -40,7 +40,7 @@ func LoadConfig() *Config {
 		JWTSecret:        getEnv("JWT_SECRET_KEY", "secret-key-at-local-development"),
 		PIIEncryptionKey: getEnv("PII_ENCRYPTION_KEY", ""),
 		PIIIndexKey:      getEnv("PII_INDEX_KEY", ""),
-		AllowedOrigins:   splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
+		AllowedOrigins:   splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174")),
 		TLSCertFile:      getEnv("TLS_CERT_FILE", ""),
 		TLSKeyFile:       getEnv("TLS_KEY_FILE", ""),
 		TLSClientCAFile:  getEnv("TLS_CLIENT_CA_FILE", ""),

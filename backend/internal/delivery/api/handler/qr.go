@@ -17,6 +17,7 @@ type QRUseCases interface {
 	Get(context.Context, string) (usecase.CredentialMetadata, error)
 	Rotate(context.Context, string, string, usecase.Metadata) (usecase.CredentialMetadata, error)
 	IssueEmergency(context.Context, string, int, usecase.Metadata) ([]string, error)
+	EmergencyStatus(context.Context, string) (usecase.EmergencyStatus, error)
 	RevokeDevice(context.Context, string, string, usecase.Metadata) error
 	RevokeCredential(context.Context, string, string, usecase.Metadata) error
 }
@@ -77,6 +78,19 @@ func (h *QRHandler) RevokeDevice(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (h *QRHandler) EmergencyStatus(c *gin.Context) {
+	result, err := h.useCases.EmergencyStatus(c.Request.Context(), c.GetString("account_id"))
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	items := []dto.EmergencyTokenState{}
+	for _, item := range result.Items {
+		items = append(items, dto.EmergencyTokenState{TokenID: item.TokenID, TokenHash: item.TokenHash, Status: item.Status, ExpiresAt: item.ExpiresAt})
+	}
+	c.JSON(http.StatusOK, dto.EmergencyStatus{ServerTime: result.ServerTime, LiveCount: result.LiveCount, AvailableSlots: result.AvailableSlots, Items: items})
 }
 func (h *QRHandler) RevokeCredential(c *gin.Context) {
 	if !request.NoBody(c) {
