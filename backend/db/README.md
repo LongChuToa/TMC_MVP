@@ -18,7 +18,9 @@ backend/db/
 │   ├── V002__reference_data.sql          factories, 6 roles, 15 permissions, matrix (idempotent)
 │   ├── V003__interface_views.sql         6 views = the only things other modules may read
 │   ├── V004__db_roles_and_grants.sql     least-privilege DB roles
-│   └── V005__align_credential_device_views.sql shared credential/device eligibility
+│   ├── V005__align_credential_device_views.sql shared credential/device eligibility
+│   ├── V006__edge_feed_retention.sql     Edge retention watermark and usage-report deduplication
+│   └── V007__qr_verification_nonces.sql  durable atomic QR nonce claims
 ├── seed/sample_data.sql                10 employees covering every status/edge case (dev/test only)
 ├── queries/repository_queries.sql      parameterised SQL per use case UC-01..UC-21
 ├── tests/verify.sql                    expected results + statements that MUST fail
@@ -43,7 +45,7 @@ From the `backend/db/` folder:
 The script does the following:
 
 1. Starts the `tmc-pg` container and waits until it is healthy.
-2. Applies V001–V005 and the legacy SQL fixture, and stops at the first error.
+2. Applies V001–V007 and the legacy SQL fixture, and stops at the first error.
 3. Runs `tests/verify.sql`.
 
 The same steps by hand:
@@ -56,6 +58,8 @@ for f in migrations/V001__create_user_qr_schema.sql \
          migrations/V003__interface_views.sql \
          migrations/V004__db_roles_and_grants.sql \
          migrations/V005__align_credential_device_views.sql \
+         migrations/V006__edge_feed_retention.sql \
+         migrations/V007__qr_verification_nonces.sql \
          seed/sample_data.sql; do
   echo ">> $f"
   docker exec -i tmc-pg psql -U postgres -d tmc -v ON_ERROR_STOP=1 -q -f "/work/$f" || break
@@ -92,7 +96,7 @@ The V001–V004 SQL fixture was last verified on **2026-11-26** with `postgres:1
 
 ### Application seed with real adapters
 
-The SQL fixture deliberately contains placeholder password hashes and synthetic national-ID ciphertext. To prepare usable User Management accounts, use the separate command in `backend/cmd/seed-users` after migrations V001–V005 have been applied. It also works with a migrated database containing only the V002 reference data, without loading `sample_data.sql`.
+The SQL fixture deliberately contains placeholder password hashes and synthetic national-ID ciphertext. To prepare usable User Management accounts, use the separate command in `backend/cmd/seed-users` after all migrations V001–V007 have been applied. The command also works without loading `sample_data.sql`: apply V001–V007, including the V002 reference data, then run the application seed. V006 creates the retention watermark and usage-report tables required by the Edge APIs and relay.
 
 Before invoking the command, supply the existing database connection settings (`DATABASE_URL` or `DB_*`) and `PII_ENCRYPTION_KEY` / `PII_INDEX_KEY` from the environment or the existing `backend/.env` mechanism. Each PII key must be a base64-encoded 32-byte value, and the two keys must differ. Supply `SEED_PASSWORD` externally: 12–1024 characters, with no built-in default. It is used for the ten development accounts and is never printed. The seed does not generate keys or require a JWT; API login later requires a valid `JWT_SECRET_KEY` of at least 32 bytes. Keep using the existing `.env.example` for configuration names.
 
@@ -109,6 +113,12 @@ It prepares the same ten employee codes/usernames as the SQL fixture, with globa
 Each invocation resets fixture passwords, re-encrypts mutable fixture national IDs, updates mutable profile/account versions and revokes old refresh sessions. Live matching role grants are reused; historical revoked grants are retained. All writes, masked audit entries and outbox events commit in one transaction or roll back together. This is repeatable fixture preparation, not a no-op on subsequent runs.
 
 The command does not migrate the database, start a server, create devices/QR keypairs, or seed the remaining QR/Edge scenarios. Use the legacy SQL fixture for those database-only scenarios. The command is not wired into API startup or `setup.sh` and has not been run as part of this change.
+
+### QR verification nonce storage (V007)
+
+`user_qr.qr_nonce_claims` has a unique `(key_id, nonce)` namespace per database, plus decision/request/gate correlation and a fixed 120-second retention window. The application role can SELECT, INSERT and DELETE, not UPDATE. The verifier inserts with conflict rejection; status/credential mutations and verification serialize on the employee row. A cancellable maintenance worker prunes at most 1000 expired claims per minute per instance. No business rows are deleted. All validators within an authority must share this durable store; a DB outage fails closed.
+
+For an existing integration volume apply V007 manually as the admin, or let the standalone Compose migration ledger apply it at next startup. Never reset an existing volume to add a migration.
 
 ## 5. Application users
 
@@ -133,18 +143,19 @@ postgresql://m1_service:<pwd>@localhost:5432/tmc?options=-csearch_path%3Duser_qr
 
 ## 6. Rules for application code
 
-1. **One transaction per use case.** Each one contains the change, an `audit_log` row and an `outbox_events` row (see `queries/repository_queries.sql`).
+1. **One transaction per use case.** Employee/credential mutations contain the change, an `audit_log` row and an `outbox_events` row (see `queries/repository_queries.sql`). QR verification uses its own transaction: lock current employee state, validate credential/device, and insert a durable nonce claim/acceptance record. It emits an operational decision log, not an attendance or employee-change event.
 2. **Optimistic locking.** Every UPDATE of a versioned row has the form `… WHERE id = $1 AND version = $expected`. If 0 rows change, return HTTP 409. This catches lost updates under PostgreSQL's default READ COMMITTED isolation.
 3. **Maintain `updated_at` and `version` in every UPDATE** (`SET …, version = version + 1, updated_at = now()`). The schema has no triggers, so all write logic stays in the repository code.
 4. **Generate UUIDs in the app.** A retried request then writes the same rows, which keeps it idempotent.
 5. **Use the Idempotency-Key pattern (UC-21) for POST requests**, and the refresh-token rotation in UC-18 for `/auth/refresh`.
-6. **Never DELETE business rows.** Change their status instead. The DB role does not allow DELETE anyway.
+6. **Never DELETE business rows.** Change their status instead. DELETE is granted only for approved housekeeping tables, including expired QR nonce claims.
 7. **Encrypt PII in the app** (`national_id`). Never write raw values into `audit_log.changes`; write `***masked***`.
 8. **Map SQLSTATEs to API errors.** `23505` means conflict, `23514` means validation failed, and `23503` means a missing reference (see the API doc).
 
 ## 7. Adding a migration
 
-* Name the next migration `V006__short_description.sql`. Never edit a migration that has already been applied anywhere.
+* V007 already exists. Name the next migration `V008__short_description.sql`. Never edit a migration that has already been applied anywhere.
+* Add the new file to the ordered migration list in `scripts/setup.sh` and the manual instructions above. The integration Compose workflow initializes migrations only on a new PostgreSQL volume; apply new migrations explicitly to an existing database.
 * Keep migrations forward-only. PostgreSQL has no `CREATE TYPE IF NOT EXISTS`, so each file runs exactly once.
 * For a real deployment, use a migration tool that records which versions ran. Flyway already matches the `V001__…` naming; golang-migrate also works.
 

@@ -155,7 +155,7 @@ func (s *EmployeeService) Get(ctx context.Context, accountID, id string) (result
 
 func (s *EmployeeService) List(ctx context.Context, accountID string, input EmployeeQuery) (result EmployeePage, err error) {
 	result.Items = []EmployeeProfile{}
-	if input.Limit < 1 || input.Limit > 100 || !Text(input.Query, 256, false) ||
+	if input.Limit < 1 || input.Limit > 100 || !Text(input.Query, 256, false) || !Text(input.ShiftCode, 20, false) ||
 		(input.Factory != "" && !ValidFactoryCode(input.Factory)) ||
 		(input.Status != "" && !ValidStatus(employee.Status(input.Status))) ||
 		(input.Cursor != "" && !ValidEmployeeCode(input.Cursor)) {
@@ -169,7 +169,7 @@ func (s *EmployeeService) List(ctx context.Context, accountID string, input Empl
 		if scope.Empty() {
 			return fault.Denied
 		}
-		filter := employee.Filter{Query: input.Query, Cursor: input.Cursor, Limit: input.Limit}
+		filter := employee.Filter{Query: input.Query, ShiftCode: input.ShiftCode, Cursor: input.Cursor, Limit: input.Limit}
 		if !scope.AllFactories {
 			filter.FactoryIDs = append([]string{}, scope.FactoryIDs...)
 		}
@@ -438,6 +438,22 @@ func (s *EmployeeService) profile(ctx context.Context, r Repositories, actor Act
 	result := EmployeeProfile{EmployeeID: e.EmployeeID, EmployeeCode: e.EmployeeCode, FactoryCode: factory.Code,
 		FullName: e.FullName, Department: e.Department, JobTitle: e.JobTitle, ShiftCode: e.ShiftCode,
 		Status: e.Status, HiredOn: e.HiredOn.Format("2006-01-02"), Version: e.Version}
+	manageAccount, err := r.Grants.HasPermission(ctx, actor.AccountID, "account:manage", &e.FactoryID)
+	if err != nil {
+		return EmployeeProfile{}, err
+	}
+	assignRole, err := r.Grants.HasPermission(ctx, actor.AccountID, "role:assign", &e.FactoryID)
+	if err != nil {
+		return EmployeeProfile{}, err
+	}
+	if manageAccount || assignRole {
+		account, err := r.Accounts.FindByEmployeeID(ctx, e.EmployeeID)
+		if err != nil {
+			return EmployeeProfile{}, err
+		}
+		result.AccountID = account.AccountID
+		result.Username, result.AccountStatus, result.LockedUntil = account.Username, string(account.Status), account.LockedUntil
+	}
 	if e.TerminatedOn != nil {
 		value := e.TerminatedOn.Format("2006-01-02")
 		result.TerminatedOn = &value

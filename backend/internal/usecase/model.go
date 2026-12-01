@@ -15,6 +15,15 @@ type RoleGrant struct {
 	GrantID, AccountID, RoleCode string
 	FactoryCode                  *string
 	GrantedAt                    time.Time
+	RevokedAt                    *time.Time
+}
+
+type Principal struct {
+	AccountID, EmployeeID, Username, DisplayName string
+	Permissions                                  []string
+	PermissionFactories                          map[string][]string
+	FactoryScope                                 *string
+	Roles                                        []RoleGrant
 }
 
 type Login struct{ Username, Password string }
@@ -43,6 +52,8 @@ type CreateEmployee struct {
 	Department, JobTitle, ShiftCode, HRExternalID                    *string
 }
 type EmployeeProfile struct {
+	Username, AccountStatus                                    string
+	LockedUntil                                                *time.Time
 	AccountID, EmployeeID, EmployeeCode, FactoryCode, FullName string
 	WorkEmail, PhoneNumber, NationalID                         *string
 	Department, JobTitle, ShiftCode                            *string
@@ -56,8 +67,8 @@ type EmployeePage struct {
 	NextCursor *string
 }
 type EmployeeQuery struct {
-	Factory, Status, Query, Cursor string
-	Limit                          int
+	Factory, Status, ShiftCode, Query, Cursor string
+	Limit                                     int
 }
 type StatusChange struct {
 	Status       employee.Status

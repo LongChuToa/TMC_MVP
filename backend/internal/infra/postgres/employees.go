@@ -64,6 +64,9 @@ func (r *employeeRepository) Search(ctx context.Context, f employee.Filter) (*em
 	if f.Status != nil {
 		where = append(where, "status="+p.add(*f.Status)+"::user_qr.employee_status")
 	}
+	if f.ShiftCode != "" {
+		where = append(where, "shift_code="+p.add(f.ShiftCode))
+	}
 	if f.Cursor != "" {
 		where = append(where, "employee_code>"+p.add(f.Cursor))
 	}

@@ -64,11 +64,10 @@ export interface EmployeeQuery {
   limit?: number
 }
 
-/**
- * OpenAPI leaves this body open and says to align it with the implementation.
- * These fields are the employee columns HR writes, from the M1 data dictionary.
- */
+/** Employee profile and initial account credentials accepted by the public API. */
 export interface EmployeeCreateRequest {
+  username: string
+  password: string
   employee_code: string
   full_name: string
   factory_code: "BD" | "LA"
@@ -88,7 +87,7 @@ export interface EmployeeUpdateRequest {
   job_title: string
   work_email: string
   phone_number: string
-  national_id?: string
+  national_id?: string | null
 }
 
 export interface ChangeEmployeeStatusRequest {
@@ -149,6 +148,8 @@ export interface AuditPage {
 
 /** Known only when the gateway can say who is logged in. The access token itself does not carry roles. */
 export interface Principal {
+  /** Server-authoritative factory codes per permission; null means global. */
+  permissionFactories?: Partial<Record<Permission, string[] | null>>
   accountId: string
   username: string
   displayName: string

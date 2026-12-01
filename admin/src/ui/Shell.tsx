@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Outlet } from "react-router-dom"
 import { allows, ROLE_LABEL, factoryName } from "../domain/rules"
 import { useSession } from "../app/session"
+import { ErrorBanner } from "./ui"
 
 export function RequireAuth() {
   const { token, ready } = useSession()
@@ -10,7 +11,7 @@ export function RequireAuth() {
 }
 
 export function Shell() {
-  const { api, principal, logout } = useSession()
+  const { api, principal, logout, error } = useSession()
   const duty = principal?.roles.find((role) => role.role_code !== "EMPLOYEE")
   const scope = principal?.factoryScope
 
@@ -30,16 +31,17 @@ export function Shell() {
         <div className="rail-foot">
           <p className="who">{principal?.displayName ?? "Phiên làm việc"}</p>
           <p className="duty">
-            {duty ? ROLE_LABEL[duty.role_code] : principal ? ROLE_LABEL.EMPLOYEE : "Quyền do server quyết định"}
+            {duty ? ROLE_LABEL[duty.role_code] : principal ? ROLE_LABEL.EMPLOYEE : "Đang tải quyền truy cập"}
             {scope ? ` · ${factoryName(scope)}` : ""}
           </p>
-          <p className="mode">{api.capabilities.mode === "mock" ? "Dữ liệu mẫu" : "API thật"}</p>
+          {api.capabilities.mode === "mock" ? <p className="mode">Dữ liệu mẫu</p> : null}
           <button type="button" onClick={() => void logout()}>
             Đăng xuất
           </button>
         </div>
       </aside>
       <div className="workspace">
+        <ErrorBanner error={error} />
         <Outlet />
       </div>
     </div>

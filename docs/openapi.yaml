@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: M1 User & QR Management API
-  version: 1.0.0
+  version: 1.2.0
   description: |
     REST API for the M1 User & QR Management service.
 
@@ -20,14 +20,14 @@ info:
       signed with Ed25519. The QR validity period is 30 seconds.
     - QR signing bytes, encoding, nonce and lifetime rules are specified in
       docs/QR_CONTRACT.md, with an interoperability fixture in
-      docs/contracts/qr-v1-vector.json. QR validation and replay storage belong
-      to the downstream validator and are outside this module's MVP.
+      docs/contracts/qr-v1-vector.json. M1 verifies scanned QR payloads through
+      IQrVerification and a gate-scoped mTLS adapter; nonce claims persist in PostgreSQL.
     - Work email, phone and national ID are omitted without employee:read_pii
       for the employee factory. Full name belongs to the scoped directory.
     - Request IDs are UUIDs and are generated when omitted.
     - Refresh/logout retain optional Origin validation and require the signed
       CSRF cookie/header proof when a correctly formatted refresh cookie is present.
-    - All 24 documented operations are implemented, including Device/QR/Edge.
+    - All 26 documented operations are implemented, including Dynamic QR and emergency-token verification.
       An outbox relay publishes events every two seconds.
     - QR credentials have a 90-day lifetime. Emergency tokens expire after at
       most 72 hours and never outlive their credential. At most five are live.
@@ -88,6 +88,8 @@ tags:
     description: Internal employee lookup and access status.
   - name: Internal - Edge
     description: Edge snapshot, event feed and emergency-token usage interfaces.
+  - name: Internal - QR Verification
+    description: M1 access decisions for trusted M2 gate callers.
 
 security:
   - BearerAuth: []
@@ -327,6 +329,15 @@ paths:
             type: string
             maxLength: 256
           example: cuong
+        - name: shift_code
+          in: query
+          required: false
+          allowEmptyValue: true
+          description: Exact, case-sensitive shift code; intersects factory, status, search and permission scope. Omitted or empty means no shift filter.
+          schema:
+            type: string
+            maxLength: 20
+          example: SHIFT_A
         - name: cursor
           in: query
           required: false
@@ -535,6 +546,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
 
+  /api/v1/me/session:
+    get:
+      tags: [Authentication]
+      summary: Read the authenticated principal and effective permission scopes
+      description: Returns live active role grants and server-authoritative permissions. A null permissionFactories value means global scope; an array lists permitted factory codes. Does not require directory permission. Never cache this response.
+      operationId: getCurrentSession
+      responses:
+        '200':
+          description: Authenticated principal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/me/profile:
     get:
       tags: [Self-service Profile]
@@ -712,6 +741,29 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/me/emergency-tokens:
+    get:
+      tags: [Self-service QR Credentials]
+      summary: Read my emergency token metadata and remaining capacity
+      description: |
+        Returns all live tokens first, followed by recent history, up to 100 rows.
+        Scoped to the authenticated employee. Raw token secrets are never returned.
+        token_hash is lowercase hexadecimal SHA-256 of the raw UTF-8 token, allowing
+        the client to reconcile its local tokens with authoritative status/expiry.
+        This endpoint does not change existing issuance responses or replay formats.
+      operationId: getMyEmergencyTokenStatus
+      responses:
+        '200':
+          description: Server time, live count, remaining capacity and token metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmergencyTokenStatusPage'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     post:
       tags: [Emergency Tokens]
       summary: Issue emergency tokens
@@ -825,6 +877,32 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/accounts/{id}/roles:
+    get:
+      tags: [Administration - Roles]
+      summary: List account role grants, including revoked grants
+      description: Requires role:assign at the target employee factory. Only grants whose scope the caller can assign are returned; global grants require global role:assign.
+      operationId: listAccountRoles
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Visible role grants in grant order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleGrant'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     post:
       tags: [Administration - Roles]
       summary: Grant a role to an account
@@ -1142,6 +1220,108 @@ paths:
           $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConcurrentUpdate'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/qr/verify:
+    post:
+      tags: [Internal - QR Verification]
+      summary: Verify a scanned Dynamic QR and claim its nonce
+      description: |
+        Calls the M1 IQrVerification use case also available to in-process M2.
+        Requires a verified client certificate whose URI SAN matches exactly one
+        QR_GATE_CLIENTS binding. Factory and gate come from that binding only;
+        headers/body cannot override scope. Empty configuration denies all callers.
+        OpenAPI 3.0 cannot represent mutual TLS as a security scheme; security: []
+        removes inherited Bearer authentication and does not mean anonymous access.
+        HTTP 200 contains either an allow or deny decision. Only an explicit allowed=true,
+        reason QR_ACCEPTED, matching gate/factory and unexpired valid_until authorizes M2.
+        Verifies the strict QR contract, Ed25519 signature, employee/key/device binding,
+        ACTIVE employee/credential/device, factory, exact 30-second TTL and credential expiry.
+        No clock-skew extension is granted. Accepted nonces are claimed atomically in
+        PostgreSQL for at least 120 seconds, shared by all instances using that database.
+        Invalid payloads do not consume nonces. After an ambiguous timeout, use a fresh QR;
+        request idempotency does not replay grants. Every infrastructure failure fails closed.
+        This deployment uses its connected database; offline Edge synchronization and
+        physical gate/attendance processing are separate integrations.
+      operationId: verifyDynamicQr
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QrVerificationRequest'
+      responses:
+        '200':
+          description: Explicit allow/deny decision; HTTP success alone never authorizes entry.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrVerificationDecision'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/emergency-tokens/verify:
+    post:
+      tags: [Internal - QR Verification]
+      summary: Verify and atomically consume an emergency token
+      description: |
+        Calls IQrVerification.VerifyEmergency. Uses the same verified certificate
+        URI SAN allowlist as Dynamic QR verification; gate/factory are never accepted
+        from request data. An empty allowlist denies all callers. security: [] removes
+        inherited Bearer authentication; mTLS and the URI binding remain mandatory.
+        Accepts the original canonical base64url token (32 bytes, 43 characters), not
+        its hash. M1 computes SHA-256 and looks up trusted token/credential/employee state.
+        Checks ISSUED state, valid_from <= now < valid_until, active/unexpired credential,
+        active owned device, ACTIVE employee and matching factory. No clock-skew allowance.
+        A successful transaction changes ISSUED to USED and writes audit/outbox together.
+        Only one concurrent caller using this database can consume a token. Errors or
+        failed commits never return a grant. No request idempotency replay is provided.
+        The same token after restart or an ambiguous timeout is not usable again.
+        Decisions expire at the earliest of 30 seconds after acceptance, token expiry
+        and credential expiry. HTTP 200 also contains denials: M2 must inspect allowed,
+        reason, scope and validity, then act at most once. Online consumption is already
+        recorded; do not submit it again as a separate offline usage report.
+        This is verification within the current connected database authority; offline
+        Edge projection/sync and cross-authority conflict resolution remain separate.
+      operationId: verifyEmergencyToken
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmergencyVerificationRequest'
+      responses:
+        '200':
+          description: Explicit emergency-token grant or denial; never authorize from HTTP status alone.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrVerificationDecision'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -1487,7 +1667,18 @@ components:
           type: "string"
           maxLength: 36
           format: "uuid"
-          description: "Included in the create result to support account administration."
+          description: "Included in the create result and in profiles for callers with account:manage or role:assign at this factory."
+        username:
+          type: string
+          description: Included with scoped account:manage or role:assign.
+        account_status:
+          type: string
+          enum: [ACTIVE, LOCKED, DISABLED]
+          description: Included with scoped account:manage or role:assign.
+        locked_until:
+          type: string
+          format: date-time
+          description: Included when locked and the caller can read account administration data.
         employee_id:
           type: "string"
           maxLength: 36
@@ -1676,7 +1867,7 @@ components:
 
     EmployeePage:
       type: object
-      required: [items]
+      required: [items, next_cursor]
       properties:
         items:
           type: array
@@ -1685,7 +1876,7 @@ components:
         next_cursor:
           type: string
           nullable: true
-          description: Cursor for the next page; null or omitted when there is no next page.
+          description: Cursor for the next page; null when there is no next page.
 
     ChangeEmployeeStatusRequest:
       type: "object"
@@ -1736,7 +1927,8 @@ components:
           $ref: "#/components/schemas/EmployeeStatus"
         revoked:
           type: "object"
-          description: "Counts are omitted when zero, matching the current DTO."
+          description: "Both counts are always present, including zero."
+          required: [qr_credentials, emergency_tokens]
           properties:
             qr_credentials:
               type: "integer"
@@ -1914,6 +2106,41 @@ components:
           maxItems: 5
       additionalProperties: true
 
+    EmergencyTokenStatusPage:
+      type: object
+      required: [server_time, live_count, available_slots, items]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+        live_count:
+          type: integer
+          minimum: 0
+          maximum: 5
+        available_slots:
+          type: integer
+          minimum: 0
+          maximum: 5
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [token_id, token_hash, status, expires_at]
+            properties:
+              token_id:
+                type: string
+                format: uuid
+              token_hash:
+                type: string
+                pattern: '^[0-9a-f]{64}$'
+              status:
+                type: string
+                enum: [ISSUED, USED, REVOKED, EXPIRED]
+              expires_at:
+                type: string
+                format: date-time
+
     GrantRoleRequest:
       type: "object"
       example:
@@ -1931,6 +2158,41 @@ components:
           nullable: true
           pattern: "^[A-Z]{2,8}$"
           description: "Omitted/null is a global grant and requires global role:assign."
+      additionalProperties: false
+
+    Principal:
+      type: object
+      required: [accountId, employeeId, username, displayName, permissions, permissionFactories, factoryScope, roles]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        employeeId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        displayName:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        permissionFactories:
+          type: object
+          additionalProperties:
+            type: array
+            nullable: true
+            items:
+              type: string
+        factoryScope:
+          type: string
+          nullable: true
+          description: Single directory factory, or null for global/multiple/no directory factories; use permissionFactories for authorization.
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleGrant'
       additionalProperties: false
 
     RoleGrant:
@@ -1957,6 +2219,10 @@ components:
         granted_at:
           type: "string"
           format: "date-time"
+        revoked_at:
+          type: string
+          format: date-time
+          description: Present for a revoked grant.
       additionalProperties: false
 
     EmployeeAccessStatus:
@@ -2099,6 +2365,61 @@ components:
           format: date-time
       additionalProperties: false
 
+    QrVerificationRequest:
+      type: object
+      required: [qr_payload]
+      additionalProperties: false
+      properties:
+        qr_payload:
+          type: string
+          description: |
+            Original scanned JSON text. Do not parse/reserialize it before submission.
+            Payloads exceeding 2048 UTF-8 bytes and invalid inner JSON produce a
+            QR_MALFORMED decision. Outer transport JSON is limited to 64 KiB.
+    EmergencyVerificationRequest:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          description: Original issued token. Invalid token encoding is a business denial, not a transport error. Never submit a token hash.
+    QrVerificationDecision:
+      type: object
+      additionalProperties: false
+      required: [allowed, reason, verification_id, request_id, factory_code, gate_id]
+      description: |
+        Denials omit employee_id, key_id and valid_until. Grants include all three;
+        valid_until is the earlier of payload and credential expiry for Dynamic QR;
+        emergency decisions also have a 30-second maximum window after acceptance. M2 must check
+        scope/current time, never open twice for one decision and fail closed on errors.
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type: string
+          enum: [QR_ACCEPTED, QR_MALFORMED, QR_INVALID_SIGNATURE, QR_INVALID_LIFETIME, QR_NOT_YET_VALID, QR_EXPIRED, QR_KEY_UNUSABLE, EMPLOYEE_NOT_ELIGIBLE, FACTORY_NOT_ALLOWED, QR_REPLAYED, EMERGENCY_TOKEN_ACCEPTED, EMERGENCY_TOKEN_MALFORMED, EMERGENCY_TOKEN_UNUSABLE, EMERGENCY_TOKEN_NOT_YET_VALID, EMERGENCY_TOKEN_EXPIRED, EMERGENCY_TOKEN_REPLAYED]
+        verification_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          format: uuid
+        factory_code:
+          type: string
+          pattern: '^[A-Z]{2,8}$'
+        gate_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+        employee_id:
+          type: string
+          format: uuid
+        key_id:
+          type: string
+        valid_until:
+          type: string
+          format: date-time
+
     DynamicQrPayload:
       type: object
       description: |
@@ -2108,9 +2429,9 @@ components:
         compact JSON without signature, in the field order employee_id,
         expires_at, issued_at, key_id, nonce, version. Both consumers must
         reconstruct these exact bytes rather than use arbitrary JSON ordering.
-        The downstream validator owns signature/time/binding checks and
-        atomic nonce claims retained for 120 seconds; these operations are
-        outside this module's MVP. No QR validation route is exposed by M1.
+        M1 IQrVerification performs signature/time/binding checks and atomic
+        nonce claims retained for at least 120 seconds. Its mTLS transport adapter
+        is POST /internal/v1/qr/verify. The PWA remains responsible for signing.
       required: [version, employee_id, key_id, issued_at, expires_at, nonce, signature]
       properties:
         version:

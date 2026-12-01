@@ -1,4 +1,4 @@
-import { ApiError, type AuditEntry, type Employee, type Principal, type RoleCode } from "../../domain/model"
+import { ApiError, type AuditEntry, type Employee, type EmployeeCreateRequest, type EmployeeUpdateRequest, type Principal, type RoleCode } from "../../domain/model"
 import { EMPLOYEE_CODE, ROLE_PERMISSIONS, codeMatchesFactory, nextStatuses } from "../../domain/rules"
 import type { AdminApi } from "../../ports/adminApi"
 import { createDatabase, type Database, type StoredEmployee } from "./catalog"
@@ -39,7 +39,7 @@ export class MockAdminApi implements AdminApi {
     if (account.status === "DISABLED") {
       throw new ApiError(401, "ACCOUNT_DISABLED", "Account is disabled.")
     }
-    if (body.password !== DEMO_PASSWORD) {
+    if (body.password !== (account.password ?? DEMO_PASSWORD)) {
       account.failed += 1
       if (account.failed >= 5) {
         account.status = "LOCKED"
@@ -109,18 +109,7 @@ export class MockAdminApi implements AdminApi {
   }
 
   async createEmployee(
-    body: {
-      employee_code: string
-      full_name: string
-      factory_code: "BD" | "LA"
-      shift_code: string
-      department: string
-      job_title: string
-      work_email: string
-      phone_number: string
-      hired_on: string
-      national_id?: string
-    },
+    body: EmployeeCreateRequest,
     idempotencyKey: string,
     accessToken: string,
   ) {
@@ -132,6 +121,10 @@ export class MockAdminApi implements AdminApi {
         throw new ApiError(400, "VALIDATION_FAILED", "Employee code must look like TMC-BD-0412 and match the factory.")
       }
       const email = body.work_email.trim().toLowerCase()
+      if (!body.username.trim() || !body.password.trim()) throw new ApiError(400, "VALIDATION_FAILED", "Username and password are required.")
+      if (this.db.employees.some((item) => item.account.username.toLowerCase() === body.username.trim().toLowerCase())) {
+        throw new ApiError(409, "DUPLICATE_USERNAME", "Username already exists.")
+      }
       if (!body.full_name.trim() || !email.includes("@") || !body.phone_number.trim() || !body.hired_on) {
         throw new ApiError(400, "VALIDATION_FAILED", "Request validation failed.")
       }
@@ -162,7 +155,8 @@ export class MockAdminApi implements AdminApi {
         version: 1,
         account: {
           accountId,
-          username: code.toLowerCase(),
+          username: body.username.trim().toLowerCase(),
+          password: body.password,
           status: "ACTIVE",
           failed: 0,
           lockedUntil: null,
@@ -191,15 +185,7 @@ export class MockAdminApi implements AdminApi {
 
   async updateEmployee(
     id: string,
-    body: {
-      full_name: string
-      shift_code: string
-      department: string
-      job_title: string
-      work_email: string
-      phone_number: string
-      national_id?: string
-    },
+    body: EmployeeUpdateRequest,
     ifMatch: string,
     accessToken: string,
   ) {
@@ -217,7 +203,7 @@ export class MockAdminApi implements AdminApi {
     const emailTaken = this.db.employees.some(
       (other) => other.employeeId !== employee.employeeId && other.workEmail === email,
     )
-    const nationalId = body.national_id?.trim() || null
+    const nationalId = body.national_id === undefined ? employee.nationalId : body.national_id?.trim() || null
     const idTaken = nationalId
       ? this.db.employees.some((other) => other.employeeId !== employee.employeeId && other.nationalId === nationalId)
       : false
@@ -451,6 +437,7 @@ export class MockAdminApi implements AdminApi {
     return {
       employee_id: employee.employeeId,
       employee_code: employee.employeeCode,
+      full_name: employee.fullName,
       factory_code: employee.factoryCode,
       status: employee.status,
       version: employee.version,
@@ -465,7 +452,6 @@ export class MockAdminApi implements AdminApi {
       locked_until: employee.account.lockedUntil,
       ...(seePii
         ? {
-            full_name: employee.fullName,
             phone_number: employee.phoneNumber ?? undefined,
             work_email: employee.workEmail ?? undefined,
             national_id: employee.nationalId ?? undefined,

@@ -46,7 +46,11 @@ services:
       <<: *app-env
       APP_PORT: "5000"
       GIN_MODE: release
-      CORS_ALLOWED_ORIGINS: http://localhost:${SWAGGER_PORT:-8080},http://127.0.0.1:${SWAGGER_PORT:-8080}
+      QR_GATE_CLIENTS: ${QR_GATE_CLIENTS:-[]}
+      TLS_CERT_FILE: ${TLS_CERT_FILE:-}
+      TLS_KEY_FILE: ${TLS_KEY_FILE:-}
+      TLS_CLIENT_CA_FILE: ${TLS_CLIENT_CA_FILE:-}
+      CORS_ALLOWED_ORIGINS: http://localhost:${SWAGGER_PORT:-8080},http://127.0.0.1:${SWAGGER_PORT:-8080},http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,${EMPLOYEE_PUBLIC_ORIGIN:-}
     ports:
       - "127.0.0.1:${INTEGRATION_API_PORT:-5100}:5000"
     depends_on:

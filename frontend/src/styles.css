@@ -101,7 +101,8 @@ body {
   color: var(--muted);
 }
 
-.field input {
+.field input,
+.field select {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -122,6 +123,14 @@ body {
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.card > .btn {
+  margin-top: 8px;
+}
+
+.emerg-item .btn {
+  width: auto;
 }
 
 .btn-primary {

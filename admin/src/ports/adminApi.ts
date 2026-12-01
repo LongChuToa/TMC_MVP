@@ -30,6 +30,7 @@ export interface AdminApi {
   refresh(): Promise<TokenResponse>
   logout(accessToken: string | null): Promise<void>
   currentPrincipal(accessToken: string): Principal | null
+  subscribeSession?(listener: (session: TokenResponse | null) => void): () => void
 
   listEmployees(query: EmployeeQuery, accessToken: string): Promise<EmployeePage>
   getEmployee(id: string, accessToken: string): Promise<{ employee: Employee; etag: string }>

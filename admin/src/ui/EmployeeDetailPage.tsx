@@ -78,7 +78,7 @@ export function EmployeeDetailPage() {
         <>
           <header className="page-head">
             <div>
-              <p className="eyebrow">{factoryName(employee.factory_code)} · phiên bản {etag}</p>
+              <p className="eyebrow">{factoryName(employee.factory_code)}</p>
               <h1>{employee.full_name ?? employee.employee_code}</h1>
               <p className="sub">
                 {employee.employee_code}
@@ -96,29 +96,15 @@ export function EmployeeDetailPage() {
                 <Fact label="Ca" value={employee.shift_code} />
                 <Fact label="Ngày vào" value={employee.hired_on} />
                 <Fact label="Ngày nghỉ việc" value={employee.terminated_on || "—"} />
-                <Fact label="Họ tên" value={employee.full_name ?? "Không được trả về"} />
-                <Fact label="Email" value={employee.work_email ?? "Không được trả về"} />
-                <Fact label="Điện thoại" value={employee.phone_number ?? "Không được trả về"} />
-                <Fact label="CCCD" value={employee.national_id ?? "Không được trả về"} />
+                <Fact label="Họ tên" value={employee.full_name} />
+                <Fact label="Email" value={employee.work_email} />
+                <Fact label="Điện thoại" value={employee.phone_number} />
+                <Fact label="CCCD" value={employee.national_id} />
               </dl>
-              {allows(principal, "employee:update") && employee.status !== "TERMINATED" ? (
+              {allows(principal, "employee:update", employee.factory_code) && employee.status !== "TERMINATED" ? (
                 <Link className="text-link" to={`/employees/${employee.employee_id}/edit`}>
                   Sửa hồ sơ
                 </Link>
-              ) : null}
-              {api.capabilities.canSimulateConflict && allows(principal, "employee:update") ? (
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    if (!token) return
-                    void api.simulateExternalUpdate(employee.employee_id, token).then(() => {
-                      setNotice("Đã có một phiên khác sửa hồ sơ này. ETag trên màn hình vẫn là bản cũ. Lệnh tiếp theo sẽ bị từ chối.")
-                    })
-                  }}
-                >
-                  Giả lập người khác vừa sửa
-                </button>
               ) : null}
             </section>
             <StatusPanel
@@ -144,7 +130,7 @@ export function EmployeeDetailPage() {
             />
             <RolePanel employee={employee} onChanged={() => setLogKey((value) => value + 1)} />
           </div>
-          <AuditPanel key={`${employee.employee_id}-${logKey}`} employeeId={employee.employee_id} />
+          <AuditPanel key={`${employee.employee_id}-${logKey}`} employeeId={employee.employee_id} factoryCode={employee.factory_code} />
         </>
       ) : null}
     </section>
@@ -194,7 +180,7 @@ function StatusPanel({
     setStatus(options[0] ?? employee.status)
   }, [employee.employee_id, employee.status, employee.version])
 
-  if (!allows(principal, "employee:change_status")) {
+  if (!allows(principal, "employee:change_status", employee.factory_code)) {
     return (
       <section className="panel">
         <h2>Trạng thái</h2>
@@ -215,7 +201,6 @@ function StatusPanel({
   return (
     <section className="panel">
       <h2>Đổi trạng thái</h2>
-      <p className="hint">Lệnh gửi kèm ETag {etag}. Nếu version không khớp, server trả 409 và không ghi gì.</p>
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -285,7 +270,7 @@ function AccountPanel({ employee, onChanged }: { employee: Employee; onChanged: 
     return (
       <section className="panel">
         <h2>Tài khoản</h2>
-        <p className="hint">Phản hồi chưa có account_id, nên cổng chưa mở khóa hoặc gán role từ hồ sơ này.</p>
+        <p className="hint">Chưa có thông tin tài khoản đăng nhập.</p>
       </section>
     )
   }
@@ -301,7 +286,7 @@ function AccountPanel({ employee, onChanged }: { employee: Employee; onChanged: 
       {employee.account_status === "DISABLED" ? (
         <p className="hint">Tài khoản tắt khi nhân viên nghỉ việc. Thao tác mở khóa chỉ dành cho tài khoản đang bị khóa đăng nhập.</p>
       ) : null}
-      {allows(principal, "account:manage") && locked ? (
+      {allows(principal, "account:manage", employee.factory_code) && locked ? (
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -321,7 +306,7 @@ function AccountPanel({ employee, onChanged }: { employee: Employee; onChanged: 
           </button>
         </form>
       ) : null}
-      {!allows(principal, "account:manage") && locked ? (
+      {!allows(principal, "account:manage", employee.factory_code) && locked ? (
         <p className="hint">Tài khoản đang khóa. Chỉ quản trị hệ thống được mở khóa.</p>
       ) : null}
     </section>
@@ -332,12 +317,13 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
   const { api, token, principal } = useSession()
   const [grants, setGrants] = useState<RoleGrant[]>([])
   const [role, setRole] = useState<(typeof ROLE_CODES)[number]>("SUPERVISOR")
-  const [factory, setFactory] = useState("")
+  const assignScope = principal?.permissionFactories?.["role:assign"]
+  const [factory, setFactory] = useState(assignScope?.[0] ?? "")
   const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
 
   useEffect(() => {
-    if (!token || !employee.account_id || !api.capabilities.listsRoleGrants || !allows(principal, "role:assign")) return
+    if (!token || !employee.account_id || !api.capabilities.listsRoleGrants || !allows(principal, "role:assign", employee.factory_code)) return
     let cancelled = false
     api
       .listRoleGrants(employee.account_id, token)
@@ -352,7 +338,7 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
     }
   }, [api, token, principal, employee.account_id])
 
-  if (!allows(principal, "role:assign")) {
+  if (!allows(principal, "role:assign", employee.factory_code)) {
     return (
       <section className="panel">
         <h2>Role</h2>
@@ -365,7 +351,7 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
     <section className="panel">
       <h2>Role</h2>
       {!api.capabilities.listsRoleGrants ? (
-        <p className="hint">API công khai có lệnh gán và gỡ, chưa có lệnh liệt kê. Danh sách dưới đây chỉ gồm role vừa gán trong phiên này.</p>
+        <p className="hint">Danh sách hiển thị các quyền được cập nhật trong phiên này.</p>
       ) : null}
       <ul className="grants">
         {grants.map((grant) => (
@@ -455,8 +441,8 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
           <label>
             Phạm vi
             <select value={factory} onChange={(event) => setFactory(event.target.value)}>
-              <option value="">Mọi nhà máy</option>
-              {FACTORIES.map((item) => (
+              {assignScope == null ? <option value="">Mọi nhà máy</option> : null}
+              {FACTORIES.filter((item) => allows(principal, "role:assign", item.code)).map((item) => (
                 <option key={item.code} value={item.code}>
                   {item.name}
                 </option>
@@ -474,14 +460,14 @@ function RolePanel({ employee, onChanged }: { employee: Employee; onChanged: () 
   )
 }
 
-function AuditPanel({ employeeId }: { employeeId: string }) {
+function AuditPanel({ employeeId, factoryCode }: { employeeId: string; factoryCode: string }) {
   const { api, token, principal } = useSession()
   const [page, setPage] = useState<AuditPage | null>(null)
   const [cursor, setCursor] = useState<string | undefined>()
   const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
-    if (!token || !allows(principal, "audit:read")) return
+    if (!token || !allows(principal, "audit:read", factoryCode)) return
     let cancelled = false
     api
       .listAudit(employeeId, { cursor, limit: 8 }, token)
@@ -495,9 +481,9 @@ function AuditPanel({ employeeId }: { employeeId: string }) {
     return () => {
       cancelled = true
     }
-  }, [api, token, principal, employeeId, cursor])
+  }, [api, token, principal, employeeId, factoryCode, cursor])
 
-  if (!allows(principal, "audit:read")) {
+  if (!allows(principal, "audit:read", factoryCode)) {
     return (
       <section className="panel">
         <h2>Nhật ký</h2>
@@ -519,7 +505,6 @@ function AuditPanel({ employeeId }: { employeeId: string }) {
             </div>
             <p>{[item.actor_role, item.reason].filter(Boolean).join(" · ") || "—"}</p>
             {describeChanges(item.changes) ? <p className="changes">{describeChanges(item.changes)}</p> : null}
-            {!item.action && !item.occurred_at ? <pre>{JSON.stringify(item, null, 2)}</pre> : null}
           </li>
         ))}
       </ul>

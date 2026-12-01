@@ -31,6 +31,7 @@ func NewEmployeeHandler(useCases EmployeeUseCases) *EmployeeHandler {
 func employeeDTO(p usecase.EmployeeProfile) dto.Employee {
 	version := p.Version
 	return dto.Employee{AccountID: p.AccountID, EmployeeID: p.EmployeeID, EmployeeCode: p.EmployeeCode,
+		Username: p.Username, AccountStatus: p.AccountStatus, LockedUntil: p.LockedUntil,
 		FactoryCode: p.FactoryCode, FullName: p.FullName, Department: p.Department, JobTitle: p.JobTitle,
 		ShiftCode: p.ShiftCode, HiredOn: p.HiredOn, TerminatedOn: p.TerminatedOn, Status: dto.EmployeeStatus(p.Status),
 		PhoneNumber: p.PhoneNumber, WorkEmail: p.WorkEmail, NationalID: p.NationalID, Version: &version}
@@ -76,7 +77,7 @@ func (h *EmployeeHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := usecase.EmployeeQuery{Factory: c.Query("factory"), Status: c.Query("status"), Query: c.Query("q"), Cursor: c.Query("cursor"), Limit: limit}
+	query := usecase.EmployeeQuery{Factory: c.Query("factory"), Status: c.Query("status"), ShiftCode: c.Query("shift_code"), Query: c.Query("q"), Cursor: c.Query("cursor"), Limit: limit}
 	result, err := h.useCases.List(c.Request.Context(), c.GetString("account_id"), query)
 	if err != nil {
 		response.Error(c, err)

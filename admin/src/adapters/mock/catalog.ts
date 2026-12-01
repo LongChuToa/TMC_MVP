@@ -3,6 +3,7 @@ import type { AccountStatus, AuditEntry, EmployeeStatus, RoleCode, RoleGrant } f
 export interface StoredAccount {
   accountId: string
   username: string
+  password?: string
   status: AccountStatus
   failed: number
   lockedUntil: string | null

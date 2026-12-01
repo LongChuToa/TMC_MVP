@@ -76,24 +76,15 @@ export function EmployeeListPage() {
     setParams(following)
   }
 
-  const seeNames = principal ? principal.permissions.includes("employee:read_pii") : null
-
   return (
     <section className="page">
       <header className="page-head">
         <div>
-          <p className="eyebrow">M1 · Danh bạ</p>
+          <p className="eyebrow">Danh bạ</p>
           <h1>Nhân viên</h1>
         </div>
       </header>
-      <p className="lede">
-        {seeNames === false
-          ? "Họ tên, điện thoại, email và CCCD không được trả về. Tài khoản này không có quyền employee:read_pii."
-          : seeNames
-            ? "Bạn đang xem cả họ tên và thông tin liên hệ."
-            : "Cột họ tên hiện khi server trả các trường đó về."}
-        {principal?.factoryScope ? ` Phạm vi nhà máy: ${factoryName(principal.factoryScope)}.` : ""}
-      </p>
+      {principal?.factoryScope ? <p className="lede">Phạm vi nhà máy: {factoryName(principal.factoryScope)}.</p> : null}
       <form
         className="filters"
         onSubmit={(event) => {
