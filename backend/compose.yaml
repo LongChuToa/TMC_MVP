@@ -7,6 +7,17 @@ x-tools: &tools
     target: tools
 
 services:
+  admin:
+    profiles: [admin]
+    build:
+      context: ../admin
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
   init:
     <<: *tools
     command: ["/app/compose-bootstrap", "init"]

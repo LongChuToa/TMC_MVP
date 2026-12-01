@@ -15,7 +15,7 @@ const DEMOS = [
 ]
 
 export function LoginPage() {
-  const { api, token, login } = useSession()
+  const { api, token, login, ready, error: sessionError } = useSession()
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<unknown>(null)
@@ -73,11 +73,11 @@ export function LoginPage() {
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
-          <ErrorBanner error={error} />
+          <ErrorBanner error={error ?? sessionError} />
           {isApiError(error) && error.code === "ACCOUNT_LOCKED" ? (
             <p className="hint">Sai mật khẩu 5 lần thì tài khoản khóa 15 phút. Bản mẫu xóa khóa khi tải lại trang.</p>
           ) : null}
-          <button className="primary" type="submit" disabled={pending || !username || !password}>
+          <button className="primary" type="submit" disabled={!ready || pending || !username || !password}>
             {pending ? "Đang kiểm tra…" : "Vào cổng"}
           </button>
         </form>

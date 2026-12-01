@@ -438,6 +438,22 @@ func (s *EmployeeService) profile(ctx context.Context, r Repositories, actor Act
 	result := EmployeeProfile{EmployeeID: e.EmployeeID, EmployeeCode: e.EmployeeCode, FactoryCode: factory.Code,
 		FullName: e.FullName, Department: e.Department, JobTitle: e.JobTitle, ShiftCode: e.ShiftCode,
 		Status: e.Status, HiredOn: e.HiredOn.Format("2006-01-02"), Version: e.Version}
+	manageAccount, err := r.Grants.HasPermission(ctx, actor.AccountID, "account:manage", &e.FactoryID)
+	if err != nil {
+		return EmployeeProfile{}, err
+	}
+	assignRole, err := r.Grants.HasPermission(ctx, actor.AccountID, "role:assign", &e.FactoryID)
+	if err != nil {
+		return EmployeeProfile{}, err
+	}
+	if manageAccount || assignRole {
+		account, err := r.Accounts.FindByEmployeeID(ctx, e.EmployeeID)
+		if err != nil {
+			return EmployeeProfile{}, err
+		}
+		result.AccountID = account.AccountID
+		result.Username, result.AccountStatus, result.LockedUntil = account.Username, string(account.Status), account.LockedUntil
+	}
 	if e.TerminatedOn != nil {
 		value := e.TerminatedOn.Format("2006-01-02")
 		result.TerminatedOn = &value

@@ -6,6 +6,8 @@ import { useSession } from "../app/session"
 import { Denied, ErrorBanner } from "./ui"
 
 const EMPTY: EmployeeCreateRequest = {
+  username: "",
+  password: "",
   employee_code: "",
   full_name: "",
   factory_code: "BD",
@@ -22,7 +24,10 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
   const { id = "" } = useParams()
   const navigate = useNavigate()
   const { api, token, principal } = useSession()
-  const [form, setForm] = useState<EmployeeCreateRequest>(EMPTY)
+  const [form, setForm] = useState<EmployeeCreateRequest>(() => ({
+    ...EMPTY,
+    factory_code: FACTORIES.find((factory) => allows(principal, "employee:create", factory.code))?.code ?? "BD",
+  }))
   const [etag, setEtag] = useState("")
   const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
@@ -39,6 +44,8 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
         if (cancelled) return
         setEtag(record.etag)
         setForm({
+          username: "",
+          password: "",
           employee_code: record.employee.employee_code,
           full_name: record.employee.full_name ?? "",
           factory_code: record.employee.factory_code === "LA" ? "LA" : "BD",
@@ -59,7 +66,7 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
     }
   }, [api, token, principal, mode, id])
 
-  if (!allows(principal, needed)) {
+  if (!allows(principal, needed, form.factory_code)) {
     return (
       <Denied>
         {mode === "create"
@@ -121,6 +128,20 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
         }}
       >
         <div className="form-grid">
+          {mode === "create" ? (
+            <>
+              <label>
+                Tên đăng nhập
+                <input value={form.username} autoComplete="off" maxLength={64} required
+                  onChange={(event) => update("username", event.target.value)} />
+              </label>
+              <label>
+                Mật khẩu ban đầu
+                <input type="password" value={form.password} autoComplete="new-password" minLength={12} maxLength={1024} required
+                  onChange={(event) => update("password", event.target.value)} />
+              </label>
+            </>
+          ) : null}
           <label>
             Mã nhân viên
             <input
@@ -137,7 +158,7 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
               disabled={mode === "edit"}
               onChange={(event) => update("factory_code", event.target.value as "BD" | "LA")}
             >
-              {FACTORIES.map((factory) => (
+              {FACTORIES.filter((factory) => mode === "edit" || allows(principal, "employee:create", factory.code)).map((factory) => (
                 <option key={factory.code} value={factory.code}>
                   {factory.name}
                 </option>
@@ -191,8 +212,8 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
         {problem ? <p className="hint">{problem}</p> : null}
         {mode === "create" ? (
           <p className="hint">
-            Bản mẫu đặt username bằng mã nhân viên viết thường và mật khẩu <code>password</code>, để thử đăng nhập.
-            Server thật tự sinh tài khoản; cổng này không gửi mật khẩu.
+            Tài khoản được tạo cùng hồ sơ bằng tên đăng nhập và mật khẩu ban đầu bạn nhập.
+            Mật khẩu cần ít nhất 12 ký tự; bàn giao riêng cho nhân viên.
           </p>
         ) : null}
         <ErrorBanner error={error} />
@@ -210,6 +231,7 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
     if (!token) return Promise.resolve()
     const body: EmployeeCreateRequest = {
       ...form,
+      username: form.username.trim(),
       employee_code: form.employee_code.trim().toUpperCase(),
       national_id: form.national_id?.trim() || undefined,
     }
@@ -227,7 +249,7 @@ export function EmployeeFormPage({ mode }: { mode: "create" | "edit" }) {
       job_title: form.job_title.trim(),
       work_email: form.work_email.trim(),
       phone_number: form.phone_number.trim(),
-      national_id: form.national_id?.trim() || undefined,
+      national_id: form.national_id?.trim() || null,
     }
     return api.updateEmployee(id, body, etag, token).then(() => {
       navigate(`/employees/${id}`)
@@ -240,6 +262,8 @@ function validate(form: EmployeeCreateRequest, mode: "create" | "edit"): string 
   if (!form.work_email.includes("@")) return "Email công việc chưa đúng."
   if (!form.phone_number.trim()) return "Điền số điện thoại."
   if (mode === "create") {
+    if (!form.username.trim() || form.username.trim().length > 64) return "Điền tên đăng nhập, tối đa 64 ký tự."
+    if (form.password.length < 12 || form.password.length > 1024) return "Mật khẩu cần từ 12 đến 1024 ký tự."
     const code = form.employee_code.trim().toUpperCase()
     if (!EMPLOYEE_CODE.test(code)) return "Mã có dạng TMC-BD-0412."
     if (!codeMatchesFactory(code, form.factory_code)) return "Hai chữ sau TMC- phải trùng nhà máy."

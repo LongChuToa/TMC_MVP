@@ -546,6 +546,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFoundError'
 
+  /api/v1/me/session:
+    get:
+      tags: [Authentication]
+      summary: Read the authenticated principal and effective permission scopes
+      description: Returns live active role grants and server-authoritative permissions. A null permissionFactories value means global scope; an array lists permitted factory codes. Does not require directory permission. Never cache this response.
+      operationId: getCurrentSession
+      responses:
+        '200':
+          description: Authenticated principal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/me/profile:
     get:
       tags: [Self-service Profile]
@@ -836,6 +854,32 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/accounts/{id}/roles:
+    get:
+      tags: [Administration - Roles]
+      summary: List account role grants, including revoked grants
+      description: Requires role:assign at the target employee factory. Only grants whose scope the caller can assign are returned; global grants require global role:assign.
+      operationId: listAccountRoles
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Visible role grants in grant order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleGrant'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     post:
       tags: [Administration - Roles]
       summary: Grant a role to an account
@@ -1600,7 +1644,18 @@ components:
           type: "string"
           maxLength: 36
           format: "uuid"
-          description: "Included in the create result to support account administration."
+          description: "Included in the create result and in profiles for callers with account:manage or role:assign at this factory."
+        username:
+          type: string
+          description: Included with scoped account:manage or role:assign.
+        account_status:
+          type: string
+          enum: [ACTIVE, LOCKED, DISABLED]
+          description: Included with scoped account:manage or role:assign.
+        locked_until:
+          type: string
+          format: date-time
+          description: Included when locked and the caller can read account administration data.
         employee_id:
           type: "string"
           maxLength: 36
@@ -1789,7 +1844,7 @@ components:
 
     EmployeePage:
       type: object
-      required: [items]
+      required: [items, next_cursor]
       properties:
         items:
           type: array
@@ -1798,7 +1853,7 @@ components:
         next_cursor:
           type: string
           nullable: true
-          description: Cursor for the next page; null or omitted when there is no next page.
+          description: Cursor for the next page; null when there is no next page.
 
     ChangeEmployeeStatusRequest:
       type: "object"
@@ -1849,7 +1904,8 @@ components:
           $ref: "#/components/schemas/EmployeeStatus"
         revoked:
           type: "object"
-          description: "Counts are omitted when zero, matching the current DTO."
+          description: "Both counts are always present, including zero."
+          required: [qr_credentials, emergency_tokens]
           properties:
             qr_credentials:
               type: "integer"
@@ -2046,6 +2102,41 @@ components:
           description: "Omitted/null is a global grant and requires global role:assign."
       additionalProperties: false
 
+    Principal:
+      type: object
+      required: [accountId, employeeId, username, displayName, permissions, permissionFactories, factoryScope, roles]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        employeeId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        displayName:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        permissionFactories:
+          type: object
+          additionalProperties:
+            type: array
+            nullable: true
+            items:
+              type: string
+        factoryScope:
+          type: string
+          nullable: true
+          description: Single directory factory, or null for global/multiple/no directory factories; use permissionFactories for authorization.
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleGrant'
+      additionalProperties: false
+
     RoleGrant:
       type: "object"
       required: ["grant_id", "account_id", "role_code", "granted_at"]
@@ -2070,6 +2161,10 @@ components:
         granted_at:
           type: "string"
           format: "date-time"
+        revoked_at:
+          type: string
+          format: date-time
+          description: Present for a revoked grant.
       additionalProperties: false
 
     EmployeeAccessStatus:

@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"sort"
 
 	accountrole "TMC_MVP/internal/domain/account_role"
 	"TMC_MVP/internal/domain/employee"
@@ -26,6 +27,111 @@ type AccountService struct {
 func NewAccountService(d AccountDependencies) *AccountService {
 	return &AccountService{transactions: d.Transactions, ids: d.IDs, clock: d.Clock,
 		journal: NewJournal(d.IDs, d.Clock), replay: NewIdempotency(d.Responses, d.Clock)}
+}
+
+func roleGrants(ctx context.Context, r Repositories, accountID string) ([]RoleGrant, error) {
+	grants, err := r.Grants.FindByAccountID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	result := []RoleGrant{}
+	for _, grant := range grants {
+		role, err := r.Roles.FindByID(ctx, grant.RoleID)
+		if err != nil {
+			return nil, err
+		}
+		item := RoleGrant{GrantID: grant.AccountRoleID, AccountID: accountID, RoleCode: role.Code,
+			GrantedAt: grant.GrantedAt, RevokedAt: grant.RevokedAt}
+		if grant.FactoryID != nil {
+			factory, err := r.Factories.FindByID(ctx, *grant.FactoryID)
+			if err != nil {
+				return nil, err
+			}
+			item.FactoryCode = &factory.Code
+		}
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+func (s *AccountService) Principal(ctx context.Context, accountID string) (result Principal, err error) {
+	err = Authorized(ctx, s.transactions, accountID, func(r Repositories, actor Actor) error {
+		account, err := r.Accounts.FindByID(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		employee, err := r.Employees.FindByID(ctx, actor.EmployeeID)
+		if err != nil {
+			return err
+		}
+		permissions, err := r.Access.EffectivePermissions(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		grants, err := roleGrants(ctx, r, accountID)
+		if err != nil {
+			return err
+		}
+		result = Principal{AccountID: accountID, EmployeeID: actor.EmployeeID, Username: account.Username,
+			DisplayName: employee.FullName, PermissionFactories: permissions, Permissions: []string{}, Roles: []RoleGrant{}}
+		for code := range permissions {
+			result.Permissions = append(result.Permissions, code)
+		}
+		sort.Strings(result.Permissions)
+		if factories := permissions["employee:read"]; len(factories) == 1 {
+			result.FactoryScope = &factories[0]
+		}
+		for _, grant := range grants {
+			if grant.RevokedAt == nil {
+				result.Roles = append(result.Roles, grant)
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (s *AccountService) ListRoles(ctx context.Context, accountID, targetID string) (result []RoleGrant, err error) {
+	if !ValidUUID(targetID) {
+		return nil, fault.Validation("Invalid account UUID.")
+	}
+	err = Authorized(ctx, s.transactions, accountID, func(r Repositories, actor Actor) error {
+		account, err := r.Accounts.FindByID(ctx, targetID)
+		if err != nil {
+			return err
+		}
+		employee, err := r.Employees.FindByID(ctx, account.EmployeeID)
+		if err != nil {
+			return err
+		}
+		if err = Require(ctx, r.Grants, actor, "role:assign", &employee.FactoryID); err != nil {
+			return err
+		}
+		grants, err := roleGrants(ctx, r, targetID)
+		if err != nil {
+			return err
+		}
+		result = []RoleGrant{}
+		for _, grant := range grants {
+			var factoryID *string
+			if grant.FactoryCode != nil {
+				factory, err := r.Factories.FindByCode(ctx, *grant.FactoryCode)
+				if err != nil {
+					return err
+				}
+				factoryID = &factory.FactoryID
+			}
+			allowed, err := r.Grants.HasPermission(ctx, accountID, "role:assign", factoryID)
+			if err != nil {
+				return err
+			}
+			if allowed {
+				result = append(result, grant)
+			}
+		}
+		return nil
+	})
+	return result, err
 }
 
 func (s *AccountService) GrantRole(ctx context.Context, accountID, targetID string, input GrantRole, meta Metadata) (result RoleGrant, err error) {

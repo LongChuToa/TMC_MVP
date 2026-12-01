@@ -95,6 +95,8 @@ The module consists of the following components:
 
 ### Frontend
 
+The admin portal in `admin/` defaults to the real API, with a same-origin Vite proxy for development and an optional Docker Compose `admin` profile for the built SPA. See [admin setup and validation](admin/README.md) and [the integration log](LOG.md) before starting it.
+
 ### Backend
 
 The backend is a Go/Gin modular monolith that exposes REST APIs for employees, accounts, roles, devices and QR credentials. JWT authentication and factory-scoped RBAC protect business operations; changes, audit records and outbox events are committed together.

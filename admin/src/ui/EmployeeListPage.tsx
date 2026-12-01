@@ -88,7 +88,7 @@ export function EmployeeListPage() {
       </header>
       <p className="lede">
         {seeNames === false
-          ? "Họ tên, điện thoại, email và CCCD không được trả về. Tài khoản này không có quyền employee:read_pii."
+          ? "Danh bạ có họ tên. Điện thoại, email và CCCD chỉ được trả về khi có quyền xem dữ liệu cá nhân tại nhà máy tương ứng."
           : seeNames
             ? "Bạn đang xem cả họ tên và thông tin liên hệ."
             : "Cột họ tên hiện khi server trả các trường đó về."}

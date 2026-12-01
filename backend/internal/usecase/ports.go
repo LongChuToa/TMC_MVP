@@ -28,6 +28,7 @@ type AccountRepository interface {
 type AccessReader interface {
 	accountrole.PermissionReader
 	UsableEmployeeID(context.Context, string) (string, error)
+	EffectivePermissions(context.Context, string) (map[string][]string, error)
 }
 type AuditWriter interface {
 	Append(context.Context, AuditEntry) error

@@ -31,6 +31,7 @@ func NewEmployeeHandler(useCases EmployeeUseCases) *EmployeeHandler {
 func employeeDTO(p usecase.EmployeeProfile) dto.Employee {
 	version := p.Version
 	return dto.Employee{AccountID: p.AccountID, EmployeeID: p.EmployeeID, EmployeeCode: p.EmployeeCode,
+		Username: p.Username, AccountStatus: p.AccountStatus, LockedUntil: p.LockedUntil,
 		FactoryCode: p.FactoryCode, FullName: p.FullName, Department: p.Department, JobTitle: p.JobTitle,
 		ShiftCode: p.ShiftCode, HiredOn: p.HiredOn, TerminatedOn: p.TerminatedOn, Status: dto.EmployeeStatus(p.Status),
 		PhoneNumber: p.PhoneNumber, WorkEmail: p.WorkEmail, NationalID: p.NationalID, Version: &version}

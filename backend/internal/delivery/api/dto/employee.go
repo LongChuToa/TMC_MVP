@@ -1,5 +1,7 @@
 package dto
 
+import "time"
+
 type EmployeeStatus string
 
 const (
@@ -10,21 +12,24 @@ const (
 )
 
 type Employee struct {
-	AccountID    string         `json:"account_id,omitempty"`
-	EmployeeID   string         `json:"employee_id,omitempty"`
-	EmployeeCode string         `json:"employee_code,omitempty"`
-	FactoryCode  string         `json:"factory_code,omitempty"`
-	FullName     string         `json:"full_name,omitempty"`
-	Department   *string        `json:"department,omitempty"`
-	JobTitle     *string        `json:"job_title,omitempty"`
-	ShiftCode    *string        `json:"shift_code,omitempty"`
-	HiredOn      string         `json:"hired_on,omitempty"`
-	TerminatedOn *string        `json:"terminated_on,omitempty"`
-	Status       EmployeeStatus `json:"status,omitempty"`
-	PhoneNumber  *string        `json:"phone_number,omitempty"`
-	WorkEmail    *string        `json:"work_email,omitempty"`
-	NationalID   *string        `json:"national_id,omitempty"`
-	Version      *int           `json:"version,omitempty"`
+	Username      string         `json:"username,omitempty"`
+	AccountStatus string         `json:"account_status,omitempty"`
+	LockedUntil   *time.Time     `json:"locked_until,omitempty"`
+	AccountID     string         `json:"account_id,omitempty"`
+	EmployeeID    string         `json:"employee_id,omitempty"`
+	EmployeeCode  string         `json:"employee_code,omitempty"`
+	FactoryCode   string         `json:"factory_code,omitempty"`
+	FullName      string         `json:"full_name,omitempty"`
+	Department    *string        `json:"department,omitempty"`
+	JobTitle      *string        `json:"job_title,omitempty"`
+	ShiftCode     *string        `json:"shift_code,omitempty"`
+	HiredOn       string         `json:"hired_on,omitempty"`
+	TerminatedOn  *string        `json:"terminated_on,omitempty"`
+	Status        EmployeeStatus `json:"status,omitempty"`
+	PhoneNumber   *string        `json:"phone_number,omitempty"`
+	WorkEmail     *string        `json:"work_email,omitempty"`
+	NationalID    *string        `json:"national_id,omitempty"`
+	Version       *int           `json:"version,omitempty"`
 }
 
 type EmployeeIDParams struct {
@@ -60,7 +65,7 @@ type EmployeeUpdateRequest map[string]*string
 
 type EmployeePage struct {
 	Items      []Employee `json:"items"`
-	NextCursor *string    `json:"next_cursor,omitempty"`
+	NextCursor *string    `json:"next_cursor"`
 }
 
 type ChangeEmployeeStatusRequest struct {
@@ -76,8 +81,8 @@ type ChangeEmployeeStatusResponse struct {
 }
 
 type RevokedResources struct {
-	QRCredentials   int `json:"qr_credentials,omitempty"`
-	EmergencyTokens int `json:"emergency_tokens,omitempty"`
+	QRCredentials   int `json:"qr_credentials"`
+	EmergencyTokens int `json:"emergency_tokens"`
 }
 
 type EmployeeAccessStatus struct {

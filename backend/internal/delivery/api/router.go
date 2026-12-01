@@ -35,6 +35,8 @@ type EmployeeRoutes interface {
 }
 
 type AccountRoutes interface {
+	Principal(*gin.Context)
+	ListRoles(*gin.Context)
 	GrantRole(*gin.Context)
 	RevokeRole(*gin.Context)
 	Unlock(*gin.Context)
@@ -100,6 +102,7 @@ func (s *Service) RegisterUserManagement(r UserRoutes) {
 
 	api := s.engine.Group("/api/v1", r.Bearer)
 	api.GET("/me/profile", r.Employees.GetSelf)
+	api.GET("/me/session", r.Accounts.Principal)
 	api.POST("/employees", r.Employees.Create)
 	api.GET("/employees", r.Employees.List)
 	api.GET("/employees/:id", r.Employees.Get)
@@ -107,6 +110,7 @@ func (s *Service) RegisterUserManagement(r UserRoutes) {
 	api.POST("/employees/:id/status", r.Employees.ChangeStatus)
 	api.GET("/employees/:id/audit", r.Employees.Audit)
 	api.POST("/accounts/:id/roles", r.Accounts.GrantRole)
+	api.GET("/accounts/:id/roles", r.Accounts.ListRoles)
 	api.DELETE("/accounts/:id/roles/:grantId", r.Accounts.RevokeRole)
 	api.POST("/accounts/:id/unlock", r.Accounts.Unlock)
 

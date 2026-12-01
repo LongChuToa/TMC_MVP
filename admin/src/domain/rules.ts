@@ -67,10 +67,11 @@ export function codeMatchesFactory(employeeCode: string, factoryCode: string): b
   return employeeCode.slice(4, 6) === factoryCode
 }
 
-/** Hide a control only when the portal knows the principal lacks the permission. */
-export function allows(principal: Principal | null, permission: Permission): boolean {
-  if (!principal) return true
-  return principal.permissions.includes(permission)
+/** Show controls only with a known permission, respecting a supplied factory. */
+export function allows(principal: Principal | null, permission: Permission, factory?: string): boolean {
+  if (!principal?.permissions.includes(permission)) return false
+  const scope = principal.permissionFactories?.[permission]
+  return !factory || scope === undefined || scope === null || scope.includes(factory)
 }
 
 export function nextStatuses(status: EmployeeStatus): EmployeeStatus[] {
